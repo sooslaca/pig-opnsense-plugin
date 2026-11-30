@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<opnsense>
+  <version>25.7</version>
+  <OPNsense>
+    <Pig version="1.0.0">
+      <enabled>1</enabled>
+      <log_level>info</log_level>
+      <mtu>1420</mtu>
+      <tunnel_address>10.66.0.2/24</tunnel_address>
+      <tunnel>
+        <enabled>1</enabled>
+        <name>uplink</name>
+        <direction>connect</direction>
+        <proto>tls</proto>
+        <reconnect_interval>2</reconnect_interval>
+        <connect_address>127.0.0.1</connect_address>
+        <connect_port>4444</connect_port>
+        <ca_file>@CERTDIR@/ca.pem</ca_file>
+        <client_cert>@CERTDIR@/client-cert.pem</client_cert>
+        <client_key>@CERTDIR@/client-key.pem</client_key>
+        <insecure>0</insecure>
+        <tunnel_routes>10.66.9.0/24</tunnel_routes>
+      </tunnel>
+      <tunnel>
+        <enabled>0</enabled>
+        <name>spare</name>
+        <direction>connect</direction>
+        <proto>ws</proto>
+        <connect_address>10.0.0.9</connect_address>
+        <connect_port>4445</connect_port>
+      </tunnel>
+    </Pig>
+  </OPNsense>
+</opnsense>

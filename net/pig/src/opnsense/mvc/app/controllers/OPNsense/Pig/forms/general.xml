@@ -1,0 +1,26 @@
+<form>
+    <field>
+        <id>pig.enabled</id>
+        <label>Enable</label>
+        <type>checkbox</type>
+        <help>Start the Packet Insertion Gear service. When unchecked, no tunnel is opened and the service refuses to start.</help>
+    </field>
+    <field>
+        <id>pig.log_level</id>
+        <label>Log level</label>
+        <type>dropdown</type>
+        <help>Verbosity of the log written to the system log by the default (empty) log target. Leave it on Information for production use.</help>
+    </field>
+    <field>
+        <id>pig.mtu</id>
+        <label>Default MTU</label>
+        <type>text</type>
+        <help>Maximum transmission unit of the tunnel adapter, used by every tunnel that does not set its own value. 1420 fits a 1500 byte path with room for the tunnel and transport headers; lower it if the underlink fragments.</help>
+    </field>
+    <field>
+        <id>pig.tunnel_address</id>
+        <label>Default tunnel address</label>
+        <type>text</type>
+        <help>Comma separated list of addresses assigned to the tunnel adapter, for example 10.66.0.1/24. Used by every tunnel that does not set its own address. A listen tunnel and the connect tunnel that joins it must use different addresses on the same subnet.</help>
+    </field>
+</form>

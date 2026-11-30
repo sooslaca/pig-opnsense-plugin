@@ -1,0 +1,67 @@
+#!/bin/sh
+#
+# os-pig - Packet Insertion Gear (c) 2026 Laszlo Soos, BSD 2-clause.
+#
+# PROVIDE: os-pig
+# REQUIRE: NETWORKING SERVERS
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=os-pig
+rcvar=ospig_enable
+
+start_precmd=ospig_precmd
+start_cmd=ospig_start
+
+load_rc_config ${name}
+
+: ${ospig_enable="NO"}
+: ${ospig_program="/usr/local/bin/pig"}
+: ${ospig_config="/usr/local/etc/pig/pig.toml"}
+: ${ospig_python="/usr/local/bin/python3"}
+: ${ospig_generator="/usr/local/opnsense/scripts/OPNsense/Pig/generate_config.py"}
+
+pidfile="/var/run/${name}.pid"
+command=${ospig_program}
+command_args="-config ${ospig_config}"
+
+# Everything pig itself does not log lands here: a parse failure, a panic.
+# It is deliberately not /var/log/pig.log, which pig opens, writes and
+# rotates on its own - a second writer would be cut off mid-file the first
+# time pig rotated it.
+logfile=/var/log/pig.out
+
+ospig_precmd()
+{
+	# The tunnel adapter needs the tun driver. -n is quiet about an already
+	# loaded or built-in module; a real failure shows up in the start below.
+	kldload -n if_tun || true
+
+	# A stale pid file would make rc.subr refuse to start, and pig can leave
+	# one behind when it dies on a bad configuration.
+	if [ -f ${pidfile} ] && ! kill -0 "$(head -n 1 ${pidfile} 2>/dev/null)" 2>/dev/null; then
+		echo "${name}: removing stale ${pidfile}."
+		rm -f ${pidfile}
+	fi
+
+	# The configuration is generated, never hand edited: what starts has to
+	# be what the database says. Do not start a stale file if this fails.
+	if ! ${ospig_python} -I ${ospig_generator} \
+		-c /conf/config.xml -o ${ospig_config} >> ${logfile} 2>&1; then
+		echo "${name}: cannot generate ${ospig_config}, see ${logfile}."
+		return 1
+	fi
+
+	return 0
+}
+
+ospig_start()
+{
+	# pig runs in the foreground, so background it here and record the pid
+	# that stop and status need.
+	${command} ${command_args} >> ${logfile} 2>&1 &
+	echo "$!" > ${pidfile}
+}
+
+run_rc_command "$1"

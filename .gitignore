@@ -1,0 +1,9 @@
+# Build output. scripts/build-package-linux.py writes here; the plugins build
+# system writes net/pig/work/ when the plugin is copied into a checkout.
+dist/
+work/
+
+# tests/run_tests.sh works in a mktemp directory, but a stray generator run
+# leaves these behind.
+*.toml.out
+__pycache__/

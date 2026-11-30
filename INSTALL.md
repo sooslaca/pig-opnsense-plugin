@@ -1,0 +1,280 @@
+# Installing os-pig on a production OPNsense box
+
+**Read [FREEBSD-STATUS.md](FREEBSD-STATUS.md) first.** The binary is a download
+now - release `v0.2.2` carries `pig-freebsd-amd64.zip` - but pig's FreeBSD build
+has no routing backend, so if your tunnels carry networks beyond their own
+tunnel address, step 8 is where you will want to be looking.
+
+You need two artifacts on the box: the package and the binary. Nothing below
+touches a package repository, a CDN or an API.
+
+**On the prompt.** OPNsense gives root `/bin/csh`, not `sh` - `echo $0` confirms
+it. Everything below is written for `sh`, and the two differences that bite are
+command substitution and `&&`: use backticks instead of `$(...)`, and split
+`a && b` onto two lines. The files in `scripts/` carry a `#!/bin/sh` line, so
+they run under `sh` whatever your prompt is.
+
+---
+
+## 1. What the plugin installs
+
+`/usr/local/opnsense/...` (models, controllers, views, forms, configd actions
+and templates), `/usr/local/etc/rc.d/os-pig`, `/usr/local/etc/inc/plugins.inc.d/pig.inc`
+and `/usr/local/opnsense/scripts/OPNsense/Pig/generate_config.py`.
+
+It does **not** install a pig binary — that is not a FreeBSD port, and a
+dependency on one would need a repository. See step 2.
+
+## 2. Get the binary onto the box
+
+Target path: `/usr/local/bin/pig`, mode `0755`. The release carries it, so this
+is a download and no toolchain is involved:
+
+```sh
+curl -LO https://github.com/riraccuia/pig/releases/download/v0.2.2/pig-freebsd-amd64.zip
+unzip pig-freebsd-amd64.zip           # one file: pig-freebsd-amd64
+install -m 0755 -o root -g wheel pig-freebsd-amd64 /usr/local/bin/pig
+pig -version                          # v0.2.2
+```
+
+Checked here: the zip holds a single file, and it is an ELF for FreeBSD,
+statically linked - nothing on the box has to match libc or a kernel version.
+The release stamps its own version into the binary, so `pig -version` is also
+how you tell a release binary from one you built yourself.
+
+Build it instead when there is no uplink to fetch from, or when you need the two
+FreeBSD fixes this tree carries and `v0.2.2` does not - the route stub reporting
+its own failure, and `IFF_NOARP` on the tun (see
+[FREEBSD-STATUS.md](FREEBSD-STATUS.md)). The tree is pure Go, so any machine with
+a Go toolchain cross-compiles it and no FreeBSD host is involved:
+
+```sh
+make pig-freebsd            # bin/pig-freebsd-amd64, statically linked
+```
+
+A binary from `make` answers `pig -version` with `v0.0.0-localdev` because that
+target stamps no version - the build-it-yourself answer, not a fault.
+`scripts/build-pig-freebsd.sh` does the same build and prints what the port does
+not do at runtime.
+
+`scripts/install-on-box.sh` installs both artifacts and refuses a binary that
+is not a FreeBSD ELF. Transfer by scp or USB stick; both are offline.
+`pkg add` on a FreeBSD box of the same release is the only `pkg` you need.
+
+## 3. Build the package
+
+The download does not replace this. The `.pkg` is the OPNsense half: the model,
+the GUI page, the REST endpoints, the configd actions and templates, the rc
+script and the `plugins.inc` hook. A box with only `/usr/local/bin/pig` has a
+working tunnel frontend and nothing that configures it - no page under
+**Services**, no `configctl pig start`, no generator writing
+`/usr/local/etc/pig/pig.toml`. There is also nothing to `pkg install`: `os-pig`
+is not in the OPNsense repository, which is exactly why the plugin is a
+directory you build rather than a package you fetch.
+
+The plugin is a plain directory, and there are two ways to turn it into a `.pkg`.
+
+**Without FreeBSD.** `scripts/build-package-linux.py` needs Python 3 and zstd and
+nothing else - no FreeBSD, no plugins checkout, no network:
+
+```sh
+scripts/build-package-linux.py                      # -> dist/os-pig-1.0.pkg
+scripts/build-package-linux.py --compare freebsd.pkg  # agree with a pkg create build?
+```
+
+It writes the container itself: the manifest, the per-file BLAKE2b digests pkg 2.x
+records, the staged payload, the install scripts, assembled by the same rules
+`Mk/plugins.mk` uses. `--compare` is the point of it - it diffs the build against
+a package a real `pkg create` wrote and reports every field where they disagree.
+Measured: its output installs on a FreeBSD 15.1 guest (`pkg install --no-repo-update`)
+and `pkg check -s os-pig` passes, which is pkg verifying the digests we computed.
+It refuses to run when the Makefile declares `PLUGIN_DEPENDS`, because resolving a
+dependency is the one thing here that needs pkg and a repository - the plugin has
+no dependencies on purpose.
+
+**With FreeBSD,** use the plugins build system, which is what upstream runs and
+what to prefer for a release. It needs an
+[opnsense/plugins](https://github.com/opnsense/plugins) checkout around the
+plugin, on any FreeBSD: the box itself, a jail, or a QEMU guest, which
+[FREEBSD-VM.md](FREEBSD-VM.md) walks through end to end. Which release built it
+does not restrict where it installs, because the manifest wildcards the ABI -
+see below.
+
+```sh
+git clone https://github.com/opnsense/plugins ~/plugins    # on a networked machine
+# copy the plugin in as net/pig, then build:
+scripts/build-package.sh ~/plugins                         # run on the FreeBSD host
+```
+
+The output is `net/pig/work/pkg/os-pig-1.0.pkg`. Copy that to the box.
+
+Two things that build does which are worth knowing, both measured on a stock
+FreeBSD 15.1 guest. It passes `PLUGIN_SUFFIX=`: `plugins.mk` defaults that to
+`-devel`, so a build straight out of a checkout produces
+`os-pig-devel-1.0.pkg` with a manifest that conflicts with `os-pig`. And it runs
+`make lint` only when there is something to run: `Mk/lint.mk` in a plugins
+checkout is a one-line silent `.-include` of `../core/Mk/lint.mk` from an
+[opnsense/core](https://github.com/opnsense/core) checkout *beside* the plugins
+one, so without core there is no `lint` target and `make` says `don't know how to
+make lint` - about the checkout, not about the plugin. `SKIP_LINT=1` skips it
+wherever it cannot run; `tests/lint_plugin.py` checks the rules this repository
+can check offline and reports 0 errors here.
+
+`PLUGIN_MAINTAINER` in `net/pig/Makefile` is set to the `sooslaca` GitHub
+address (`sooslaca@users.noreply.github.com`), so nothing in the tree is left as
+a placeholder; change it if the package should name someone else. The offline
+linter checks it along with the rest of the `Mk/lint.mk` rules.
+
+What the manifest says about compatibility is not what the build machine's OS
+suggests. A plugin carries no compiled code, so `plugins.mk` wildcard-stamps it,
+and this is the check that matters:
+
+```sh
+tar -xOf os-pig-1.0.pkg +COMPACT_MANIFEST
+#  "abi":"FreeBSD:*:*", "arch":"freebsd:*:*", ...
+#  "annotations":{"product_abi":"26.7", "product_hash":"fb8518af", ...}
+```
+
+`pkg read` used to print that and is gone from pkg 2.x, which answers `unknown
+command: read` - hence reading the tar, since a `.pkg` is a zstd tar. Those
+wildcards mean the release the build ran on does not restrict where the package
+installs. `pkg config abi` on the box is still worth knowing (OPNsense 26.7.10
+reports `FreeBSD:15:amd64`; older pkg spelled it `pkg conf`, which on 2.x prints
+a usage line), but it does not gate a plugin. The OPNsense compatibility marker
+is the `product_abi` annotation, and where
+`/usr/local/sbin/opnsense-version` is absent it comes from a literal in
+`Mk/defaults.mk` rather than from the OS. [FREEBSD-VM.md](FREEBSD-VM.md) lists
+every field that varies by builder, including the git- and content-derived hashes
+that make an exact byte-for-byte rebuild need a pinned checkout.
+
+If you would rather not build a package at all, the files can be copied into
+place by hand: everything under `src/` maps onto `/usr/local/` unchanged
+(`src/etc/rc.d/os-pig` to `/usr/local/etc/rc.d/os-pig`, `src/opnsense/...` to
+`/usr/local/opnsense/...`). Run step 5 yourself afterwards, because that is what
+the package's `+POST_INSTALL` would have done. It works, and it is harder to
+undo - `pkg delete` will not know what to remove.
+
+## 4. Install
+
+```sh
+sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig-freebsd-amd64
+```
+
+or by hand:
+
+```sh
+pkg install --yes --no-repo-update /tmp/os-pig-1.0.pkg
+install -m 0755 -o root -g wheel /tmp/pig-freebsd-amd64 /usr/local/bin/pig
+```
+
+`--no-repo-update` matters: without an uplink, `pkg` would otherwise stall on a
+repository fetch first.
+
+## 5. Reload
+
+Installing already does this for you. The package's `+POST_INSTALL` script,
+generated by `Mk/plugins.mk`, runs the model migrations
+(`run_migrations.php OPNsense/Pig`), the template reload
+(`configctl template reload OPNsense/Pig`) and `configd restart`, and
+`rc.configure_plugins POST_INSTALL` on removal. After a config **restore**, or
+if you copied files by hand, do it yourself:
+
+```sh
+configctl template reload OPNsense/Pig
+/usr/local/etc/rc.d/configd restart
+pluginctl -m          # model migrations, verbose
+pluginctl -v          # model validations
+```
+
+Then check configd knows the service:
+
+```sh
+configctl configd actions | grep '^pig '
+#  pig reload  pig restart  pig start  pig status  pig stop
+```
+
+## 6. Configure in the GUI
+
+**Services → Packet Insertion Gear.** Settings tab: enable, log level, MTU.
+Tunnels tab: one row per tunnel — name, direction (`listen` on the hub,
+`connect` on the client), protocol, address/port, tunnel network, the
+certificate paths, and the networks each side should carry. Save, then
+**Apply**. Apply regenerates `/usr/local/etc/pig/pig.toml` and restarts pig —
+a restart, not a reload, because pig cannot re-read its configuration.
+
+Certificates: [PKI.md](PKI.md) makes a CA and both leaf pairs with `openssl`
+and no network.
+
+## 7. Open the port yourself
+
+The plugin never writes firewall rules. On the hub, allow the tunnel's
+`listen_port` on the interface the peer arrives at
+(**Firewall → Rules**). Expecting a plugin to open a port on a production
+firewall is a bad default, so this is deliberate and it is the one thing the
+GUI will not do for you.
+
+## 8. Verify
+
+```sh
+configctl pig status
+#  os-pig is running as pid 12345.
+ps -p `cat /var/run/os-pig.pid` -o args=         # pig -config /usr/local/etc/pig/pig.toml
+head -20 /usr/local/etc/pig/pig.toml             # what the model produced
+tail -20 /var/log/pig.log                        # tunnels coming up
+pluginctl -S | grep -A3 '"name": "pig"'          # service metadata
+pluginctl -s pig status                          # same status, via core
+```
+
+From a client: `ping` an address the far side carries, then confirm the route
+and the `tun` interface exist:
+
+```sh
+ifconfig                        # tun0 with the tunnel address and MTU
+netstat -rn | grep <tunnel-net> # the connected route for your own tunnel network
+```
+
+On FreeBSD expect the connected route **and nothing else**: the routing backend
+is not ported, so a network in the GUI's *Tunnel routes* that sits outside that
+tunnel's own address needs a **System → Routes** entry (see
+[FREEBSD-STATUS.md](FREEBSD-STATUS.md)). `netstat -rn` is where you check it: a
+binary built from this tree logs `Failed to add tunnel route for <net>: route
+management not implemented for this platform`, while the `v0.2.2` download says
+`Routing <net> to <gw> via tun0` and never contradicts itself. If the connected
+route is there but ping still fails, check the interface flags and ARP with
+`ifconfig tun0` and `arp -n` — the same page explains why, and the fix for each
+case.
+
+## 9. Logs — do not add newsyslog
+
+| File | Owner | Notes |
+| --- | --- | --- |
+| `/var/log/pig.log` | pig | pig's own log, rotated by pig at 10 MB (`rotate_size`) |
+| `/var/log/pig.out` | rc script | stdout/stderr: config-generation failures, panics |
+
+**Add no newsyslog entry for `/var/log/pig.log`.** pig opens that file once and
+never reopens it — there is no SIGHUP handler — so an external rotation would
+leave pig appending to an unlinked inode while `/var/log/pig.log` stayed empty.
+`rotate_size` exists for exactly this; the rc script writes only to
+`/var/log/pig.out`.
+
+## 10. Removing it
+
+```sh
+configctl pig stop
+pkg delete os-pig
+```
+
+`+POST_DEINSTALL` runs the configure hook, which drops the service and its
+firewall-less state. The generated `/usr/local/etc/pig/pig.toml`, the logs, the
+certificates and `/usr/local/bin/pig` stay: `pkg` cannot know they are
+theirs. Remove them by hand if you want a clean box. Roll back a bad install by
+installing the previous `.pkg` the same way — the model version has not moved,
+so no migration runs against your existing settings.
+
+## 11. High availability / XMLRPC
+
+The plugin registers its settings for **Configuration → High Availability**, so
+the tunnel list syncs. The **certificates do not**: a synchronised peer needs
+the same PEM files at the same paths before a tunnel it inherited can come up.
+The generator warns about missing files, and the warning lands in
+`/var/log/pig.out` when a start fails because of one.

@@ -1,0 +1,21 @@
+Packet Insertion Gear (pig) is a userspace IP tunnel that moves packets
+between two hosts over a single TCP-based transport, without relying on
+IPsec, GRE or kernel tunnel drivers. It creates a tun interface on each
+end and optionally injects routes for the networks you list.
+
+This plugin adds a Services -> Packet Insertion Gear page which manages
+tunnel definitions and renders /usr/local/etc/pig/pig.toml. Everything
+it generates is self contained: no ICE/STUN discovery, no MQTT
+signalling, no external identity provider and no DNS lookup, so the
+resulting tunnels work on an isolated network.
+
+The pig binary itself is not part of this package and is not fetched at
+install time; see the plugin README for how to place it.
+
+Plugin Changelog
+================
+
+1.0
+
+* Initial release: global settings, listen and connect tunnels, mTLS
+  trust, per tunnel routes, service control and Apply integration.

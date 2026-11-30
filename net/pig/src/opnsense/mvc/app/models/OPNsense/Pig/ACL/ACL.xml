@@ -1,0 +1,9 @@
+<acl>
+    <page-services-pig>
+        <name>Services: Packet Insertion Gear</name>
+        <patterns>
+            <pattern>ui/pig/*</pattern>
+            <pattern>api/pig/*</pattern>
+        </patterns>
+    </page-services-pig>
+</acl>

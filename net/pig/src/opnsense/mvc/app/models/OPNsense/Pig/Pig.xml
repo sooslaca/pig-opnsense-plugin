@@ -1,0 +1,130 @@
+<model>
+    <mount>//OPNsense/Pig</mount>
+    <version>1.0.0</version>
+    <description>Packet Insertion Gear tunnel settings</description>
+    <items>
+        <enabled type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </enabled>
+        <log_level type="OptionField">
+            <Default>info</Default>
+            <Required>Y</Required>
+            <OptionValues>
+                <error>Error</error>
+                <warn>Warning</warn>
+                <info>Information</info>
+                <debug>Debug</debug>
+                <trace>Trace</trace>
+            </OptionValues>
+        </log_level>
+        <mtu type="IntegerField">
+            <Default>1420</Default>
+            <Required>Y</Required>
+            <MinimumValue>576</MinimumValue>
+            <MaximumValue>9000</MaximumValue>
+            <ValidationMessage>MTU needs to be an integer value between 576 and 9000.</ValidationMessage>
+        </mtu>
+        <tunnel_address type="NetworkField">
+            <AsList>Y</AsList>
+            <ValidationMessage>Enter one or more network addresses, separated by commas.</ValidationMessage>
+        </tunnel_address>
+        <tunnel type="ArrayField">
+            <enabled type="BooleanField">
+                <Default>1</Default>
+                <Required>Y</Required>
+            </enabled>
+            <name type="TextField">
+                <Required>Y</Required>
+                <Mask>/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/</Mask>
+                <ValidationMessage>The tunnel name must start with a letter or digit and may contain letters, digits, dot, dash and underscore (max 64 characters).</ValidationMessage>
+            </name>
+            <direction type="OptionField">
+                <Default>connect</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <listen>Listen (this host waits for the peer)</listen>
+                    <connect>Connect (this host dials the peer)</connect>
+                </OptionValues>
+            </direction>
+            <proto type="OptionField">
+                <Default>tls</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <tls>TLS</tls>
+                    <ws>WebSocket (ws)</ws>
+                    <quic>QUIC</quic>
+                    <dtls>DTLS</dtls>
+                </OptionValues>
+            </proto>
+            <listen_address type="NetworkField">
+                <NetMaskAllowed>N</NetMaskAllowed>
+                <ValidationMessage>Listen address must be a single IPv4 or IPv6 address.</ValidationMessage>
+            </listen_address>
+            <listen_port type="IntegerField">
+                <MinimumValue>1</MinimumValue>
+                <MaximumValue>65535</MaximumValue>
+                <ValidationMessage>Listen port needs to be an integer value between 1 and 65535.</ValidationMessage>
+            </listen_port>
+            <connect_address type="HostnameField">
+                <ValidationMessage>Peer address must be an IPv4 address, an IPv6 address or a hostname.</ValidationMessage>
+            </connect_address>
+            <connect_port type="IntegerField">
+                <MinimumValue>1</MinimumValue>
+                <MaximumValue>65535</MaximumValue>
+                <ValidationMessage>Peer port needs to be an integer value between 1 and 65535.</ValidationMessage>
+            </connect_port>
+            <reconnect_interval type="IntegerField">
+                <MinimumValue>0</MinimumValue>
+                <MaximumValue>3600</MaximumValue>
+                <ValidationMessage>Reconnect interval needs to be an integer value between 0 and 3600.</ValidationMessage>
+            </reconnect_interval>
+            <tunnel_address type="NetworkField">
+                <AsList>Y</AsList>
+                <ValidationMessage>Enter one or more network addresses, separated by commas.</ValidationMessage>
+            </tunnel_address>
+            <mtu type="IntegerField">
+                <MinimumValue>576</MinimumValue>
+                <MaximumValue>9000</MaximumValue>
+                <ValidationMessage>MTU needs to be an integer value between 576 and 9000.</ValidationMessage>
+            </mtu>
+            <cert_file type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>Certificate path must be an absolute path on this machine.</ValidationMessage>
+            </cert_file>
+            <key_file type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>Private key path must be an absolute path on this machine.</ValidationMessage>
+            </key_file>
+            <client_ca type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>Client CA path must be an absolute path on this machine.</ValidationMessage>
+            </client_ca>
+            <ca_file type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>CA file path must be an absolute path on this machine.</ValidationMessage>
+            </ca_file>
+            <client_cert type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>Client certificate path must be an absolute path on this machine.</ValidationMessage>
+            </client_cert>
+            <client_key type="TextField">
+                <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
+                <ValidationMessage>Client key path must be an absolute path on this machine.</ValidationMessage>
+            </client_key>
+            <insecure type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </insecure>
+            <tunnel_routes type="NetworkField">
+                <AsList>Y</AsList>
+                <ValidationMessage>Tunnel networks must be CIDR networks, separated by commas.</ValidationMessage>
+            </tunnel_routes>
+            <bypass_routes type="NetworkField">
+                <AsList>Y</AsList>
+                <ValidationMessage>Bypass networks must be CIDR networks, separated by commas.</ValidationMessage>
+            </bypass_routes>
+            <description type="DescriptionField"/>
+        </tunnel>
+    </items>
+</model>

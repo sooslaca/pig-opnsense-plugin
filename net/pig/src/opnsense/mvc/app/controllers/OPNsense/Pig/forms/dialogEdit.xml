@@ -1,0 +1,194 @@
+<form>
+    <field>
+        <id>tunnel.enabled</id>
+        <label>Enabled</label>
+        <type>checkbox</type>
+        <help>Disable a tunnel without deleting it. Disabled tunnels are left out of the generated configuration.</help>
+        <grid_view>
+            <sequence>5</sequence>
+            <width>6em</width>
+            <type>boolean</type>
+            <formatter>rowtoggle</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.name</id>
+        <label>Name</label>
+        <type>text</type>
+        <help>Short label for this tunnel. It is written as a comment in the generated configuration and appears in the log. Letters, digits, dot, dash and underscore, up to 64 characters.</help>
+        <grid_view>
+            <sequence>10</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.direction</id>
+        <label>Direction</label>
+        <type>dropdown</type>
+        <help>Listen waits for a peer to connect to this machine. Connect dials a peer that is already listening. A pair needs one of each.</help>
+        <grid_view>
+            <sequence>20</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.proto</id>
+        <label>Transport</label>
+        <type>dropdown</type>
+        <help>Transport carrying the tunnel. Both ends must use the same one. TLS over TCP traverses most networks and is the recommended choice; QUIC and DTLS run over UDP, WebSocket travels well through proxies.</help>
+        <grid_view>
+            <sequence>30</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.listen_address</id>
+        <label>Listen address</label>
+        <type>text</type>
+        <help>Local address to bind for a listen tunnel. Leave empty to bind every address. The address must be present on this machine before the service starts.</help>
+        <grid_view>
+            <sequence>31</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.listen_port</id>
+        <label>Listen port</label>
+        <type>text</type>
+        <help>Port to bind for a listen tunnel. Open it in the firewall on the underlink interface, and use a port that no other service holds.</help>
+        <grid_view>
+            <sequence>32</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.connect_address</id>
+        <label>Peer address</label>
+        <type>text</type>
+        <help>Address or hostname of the listening peer. For a hostname, a resolver must already have the name when the service starts; an IP address avoids that dependency. The peer certificate must list this exact value in its subject alternative name.</help>
+        <grid_view>
+            <sequence>33</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.connect_port</id>
+        <label>Peer port</label>
+        <type>text</type>
+        <help>Port of the listening peer.</help>
+        <grid_view>
+            <sequence>34</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.reconnect_interval</id>
+        <label>Reconnect interval</label>
+        <type>text</type>
+        <help>Seconds to wait before redialling a connect tunnel after the link drops. Empty keeps the built-in behaviour, 0 retries without waiting.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.tunnel_address</id>
+        <label>Tunnel address</label>
+        <type>text</type>
+        <help>Comma separated addresses for this tunnel's adapter, for example 10.66.0.2/24. Empty inherits the default on the Settings tab. The two ends of a tunnel need distinct addresses in the same subnet, and neither end may use the other's address as its gateway.</help>
+        <grid_view>
+            <sequence>40</sequence>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.mtu</id>
+        <label>MTU</label>
+        <type>text</type>
+        <help>Per tunnel override of the default MTU. Empty inherits the default.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.cert_file</id>
+        <label>Certificate (listen)</label>
+        <type>text</type>
+        <help>Absolute path to a PEM certificate this machine presents to peers, for a listen tunnel. Its subject alternative name must cover the address the peer dials. Set both this field and the private key, or neither.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.key_file</id>
+        <label>Private key (listen)</label>
+        <type>text</type>
+        <help>Absolute path to the unencrypted PEM private key belonging to the certificate above. Keep it outside any web accessible directory.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.client_ca</id>
+        <label>Client CAs (listen)</label>
+        <type>text</type>
+        <help>Absolute path to a PEM bundle of certificate authorities whose clients are accepted, for a listen tunnel that should require client certificates. Without it, any client that trusts this certificate may connect.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.ca_file</id>
+        <label>Peer CAs (connect)</label>
+        <type>text</type>
+        <help>Absolute path to a PEM bundle of certificate authorities trusted for the peer, for a connect tunnel. Required unless the link is marked insecure. It must contain the authority that signed the peer certificate.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.client_cert</id>
+        <label>Client certificate (connect)</label>
+        <type>text</type>
+        <help>Absolute path to a PEM certificate this machine presents to the peer, for a connect tunnel whose listen side requires client certificates. Set both this field and the client key, or neither.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.client_key</id>
+        <label>Client key (connect)</label>
+        <type>text</type>
+        <help>Absolute path to the unencrypted PEM private key belonging to the client certificate above.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.insecure</id>
+        <label>Do not verify the peer (connect)</label>
+        <type>checkbox</type>
+        <help>Skip certificate verification of the peer. The transport stays encrypted, but anyone able to intercept the path can terminate it. Intended for testing with a throwaway certificate; use the peer CAs field instead in production.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.tunnel_routes</id>
+        <label>Tunnel routes</label>
+        <type>text</type>
+        <help>Comma separated networks to route into the tunnel, for example 192.168.50.0/24. Traffic to these networks is handed to the peer. Empty uses the tunnel subnet itself. The remote end must have a way back, normally by routing these networks to its own tunnel address.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.bypass_routes</id>
+        <label>Bypass routes</label>
+        <type>text</type>
+        <help>Comma separated networks that must never enter the tunnel, for example a LAN behind the local firewall. Takes precedence over tunnel routes.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>tunnel.description</id>
+        <label>Description</label>
+        <type>text</type>
+        <help>Optional note about what this tunnel is for.</help>
+        <grid_view>
+            <sequence>90</sequence>
+        </grid_view>
+    </field>
+</form>

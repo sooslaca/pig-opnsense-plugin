@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<opnsense>
+  <version>25.7</version>
+  <OPNsense>
+    <Pig version="1.0.0">
+      <enabled>1</enabled>
+      <log_level>info</log_level>
+      <mtu>1420</mtu>
+      <tunnel_address/>
+      <tunnel>
+        <item uuid="6f0a1c2e-0000-4000-8000-000000000001">
+          <enabled>1</enabled>
+          <name>opnsense-hub</name>
+          <direction>listen</direction>
+          <proto>tls</proto>
+          <listen_address>127.0.0.1</listen_address>
+          <listen_port>4444</listen_port>
+          <cert_file>@CERTDIR@/hub-cert.pem</cert_file>
+          <key_file>@CERTDIR@/hub-key.pem</key_file>
+          <client_ca>@CERTDIR@/ca.pem</client_ca>
+          <tunnel_address>10.66.0.1/24</tunnel_address>
+          <mtu/>
+          <insecure>0</insecure>
+        </item>
+      </tunnel>
+    </Pig>
+  </OPNsense>
+</opnsense>
