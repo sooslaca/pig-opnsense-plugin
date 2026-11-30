@@ -62,17 +62,23 @@ else
     }
 fi
 
-# plugins.mk sets PLUGIN_SUFFIX ?= -devel, so a build straight out of a checkout
-# packages as os-pig-devel-<version> and the manifest gains
-# product_conflicts: os-pig. The release machinery overrides the suffix, so we
-# do too, to build the name INSTALL.md and install-on-box.sh use. DEVEL=1 keeps
-# the upstream default.
+# plugins.mk builds the development variant by default (PLUGIN_DEVEL is yes on
+# the plugins repository's development branch), which names the package
+# os-pig-devel-<version> and sets product_conflicts: os-pig, product_tier: 4.
+# Clearing PLUGIN_DEVEL builds the release variant: os-pig-<version>,
+# product_conflicts: os-pig-devel, product_tier 3.
+#
+# Clear the flag, not PLUGIN_SUFFIX. Forcing the suffix empty renames the
+# package but keeps the rest of the development variant, and the result is
+# os-pig declaring a conflict with os-pig - which OPNsense reads as "os-pig is
+# obsolete" and drops from its plugin list, so the GUI calls the plugin
+# misconfigured however often you re-register it. DEVEL=1 keeps the default.
 printf 'packaging\n'
 if [ "${DEVEL:-0}" = "1" ]; then
     (cd "$CHECKOUT/net/pig" && make package)
     WANTED="os-pig-devel-*.pkg"
 else
-    (cd "$CHECKOUT/net/pig" && make PLUGIN_SUFFIX= package)
+    (cd "$CHECKOUT/net/pig" && make PLUGIN_DEVEL= package)
     WANTED="os-pig-[0-9]*.pkg"
 fi
 

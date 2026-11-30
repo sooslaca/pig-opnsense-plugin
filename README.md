@@ -22,6 +22,7 @@ network access at all.
 | [FREEBSD-STATUS.md](FREEBSD-STATUS.md) | what the port implements, the two runtime gaps left, and the commands that settle each one |
 | [FREEBSD-VM.md](FREEBSD-VM.md) | build the `.pkg` in a QEMU FreeBSD guest on Ubuntu, and which manifest fields vary by builder |
 | `scripts/build-package-linux.py` | build the `.pkg` with no FreeBSD at all, and diff it against a FreeBSD-built one |
+| `.github/workflows/release-pkg.yml` | build it on demand and publish the result as a GitHub release; the version comes from `net/pig/Makefile` |
 | `tests/run_tests.sh` | generator → TOML → parsed by a real pig binary, then the package build |
 | `tests/lint_plugin.py` | offline stand-in for `make lint` (no php/xmllint needed) |
 

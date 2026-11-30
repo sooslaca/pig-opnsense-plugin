@@ -144,13 +144,20 @@ def plugin_metadata(plugin, devel):
         "comment": mk["PLUGIN_COMMENT"],
         "maintainer": mk.get("PLUGIN_MAINTAINER", "N/A"),
         "www": mk.get("PLUGIN_WWW", "https://opnsense.org/"),
-        "conflicts": "os-%s" % name,
+        # plugins.mk chooses the variant on PLUGIN_DEVEL, not on the name, and
+        # two other fields follow from it (Mk/plugins.mk:104-112): the devel
+        # build is os-<name>-devel and conflicts with os-<name>, the release
+        # build is os-<name> and conflicts with os-<name>-devel. Conflicts are
+        # then prefixed with os- and sorted, so a release package must not
+        # name itself - core reads product_conflicts as "this package is
+        # obsolete" and unregisters whatever it finds there, which is how a
+        # self-conflict makes the plugins page say "(misconfigured)" for good.
+        # PLUGIN_TIER ?= 3 (plugins.mk:49); the devel branch forces 4.
+        "conflicts": "os-%s" % name if devel else "os-%s-devel" % name,
         "licenses": [mk.get("PLUGIN_LICENSE", "BSD2CLAUSE")],
         "categories": [category],
         "desc": desc,
-        # Plugins that are not in the OPNsense repository get tier 4; the
-        # framework resolves this in Mk/defaults.mk. --tier overrides it.
-        "tier": mk.get("PLUGIN_TIER", "4"),
+        "tier": "4" if devel else mk.get("PLUGIN_TIER", "3"),
         "plugin_name": name,
     }
 
@@ -552,12 +559,22 @@ def main():
                              "there for product_hash and product_tree")
     parser.add_argument("--compare", default=None, metavar="GOLDEN.pkg",
                         help="diff the build against a FreeBSD-built package")
+    parser.add_argument("--print-pkgname", action="store_true",
+                        help="print <name>-<version> and exit: what CI names the "
+                             "artifact and the release tag after")
     parser.add_argument("--tar-uid", type=int, default=0,
                         help="numeric uid in the tar; pkg create wrote 65534")
     parser.add_argument("--tar-gid", type=int, default=0)
     opts = parser.parse_args()
 
-    manifest, blob = do_package(os.path.abspath(opts.plugin), opts)
+    plugin = os.path.abspath(opts.plugin)
+
+    if opts.print_pkgname:
+        meta = plugin_metadata(plugin, opts.devel)
+        print("%s-%s" % (meta["name"], meta["version"]))
+        return 0
+
+    manifest, blob = do_package(plugin, opts)
 
     out = opts.out or os.path.join(root, "dist",
                                    "%s-%s.pkg" % (manifest["name"], manifest["version"]))

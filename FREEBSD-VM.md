@@ -13,7 +13,7 @@ The result is a real package, not a hand-rolled tar:
 
 ```
 $ ssh -p 2222 root@localhost 'ls -l ~/plugins/net/pig/work/pkg/'
--rw-r--r--  1 root  wheel  16575 os-pig-1.0.pkg
+-rw-r--r--  1 root  wheel  16581 os-pig-1.0.pkg
 ```
 
 ## 1. The image
@@ -137,10 +137,21 @@ OPNsense one, both from `Mk/defaults.mk`:
   before trusting a build: `ls -l /usr/local/sbin/pkg`. The VM here had it, so
   `pkg create` really ran (`plugins.mk` calls `${PKG} info` / `install -yA` per
   `PLUGIN_DEPENDS`, then `${PKG} create` to write the archive).
-* `plugins.mk` sets `PLUGIN_SUFFIX ?= -devel`, so an unmodified build produces
-  `os-pig-devel-1.0.pkg` and a manifest that conflicts with `os-pig`. The
-  release machinery overrides that, and `scripts/build-package.sh` does too
-  (`DEVEL=1` keeps the upstream name).
+* `PLUGIN_DEVEL` selects the variant, and it moves three fields at once
+  (`Mk/plugins.mk:104-112`): the development build is
+  `os-pig-devel-<version>` with `product_conflicts: os-pig` and
+  `product_tier: 4`; the release build is `os-pig-<version>` with
+  `product_conflicts: os-pig-devel` and `product_tier: 3`. The plugins
+  repository's development branch carries an `Mk/devel.mk` that sets
+  `PLUGIN_DEVEL?= yes`, so an unmodified checkout builds the development
+  variant. `make PLUGIN_DEVEL=` builds the release one, which is what
+  `scripts/build-package.sh` does (`DEVEL=1` keeps the default).
+* Do **not** force the suffix instead: `make PLUGIN_SUFFIX=` renames the
+  package while keeping the development variant's conflicts, so `os-pig` ends up
+  declaring that it conflicts with `os-pig`. OPNsense reads
+  `product_conflicts` as a list of packages that are gone, and drops anything it
+  finds there from its plugin list - which is how a hand-installed package ends
+  up listed as "(misconfigured)" for good. See INSTALL.md step 4.
 
 ## What a `.pkg` actually is
 

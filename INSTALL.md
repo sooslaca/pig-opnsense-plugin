@@ -72,7 +72,8 @@ working tunnel frontend and nothing that configures it - no page under
 is not in the OPNsense repository, which is exactly why the plugin is a
 directory you build rather than a package you fetch.
 
-The plugin is a plain directory, and there are two ways to turn it into a `.pkg`.
+The plugin is a plain directory, and there are three ways to turn it into a
+`.pkg`.
 
 **Without FreeBSD.** `scripts/build-package-linux.py` needs Python 3 and zstd and
 nothing else - no FreeBSD, no plugins checkout, no network:
@@ -108,10 +109,21 @@ scripts/build-package.sh ~/plugins                         # run on the FreeBSD 
 
 The output is `net/pig/work/pkg/os-pig-1.0.pkg`. Copy that to the box.
 
+**By CI,** `.github/workflows/release-pkg.yml` runs the Linux packager on an
+Ubuntu runner and publishes the result as a GitHub release. It has no automatic
+trigger - you start it from the Actions tab - and it does not take a version as
+input either: the version is `PLUGIN_VERSION` in `net/pig/Makefile`, so a release
+is a commit that bumps that file followed by one button press. The run gates on
+`tests/run_tests.sh`, then diffs its own build against the package the previous
+release shipped, which is the check that nothing about the container moved.
+
 Two things that build does which are worth knowing, both measured on a stock
-FreeBSD 15.1 guest. It passes `PLUGIN_SUFFIX=`: `plugins.mk` defaults that to
-`-devel`, so a build straight out of a checkout produces
-`os-pig-devel-1.0.pkg` with a manifest that conflicts with `os-pig`. And it runs
+FreeBSD 15.1 guest. It passes `PLUGIN_DEVEL=`: the plugins repository's
+development branch carries an `Mk/devel.mk` that turns the development variant
+on, so a build straight out of a checkout produces `os-pig-devel-1.0.pkg` with
+`product_conflicts: os-pig` and `product_tier: 4`. Clearing that flag is what
+makes a release build, and step 4 explains why the flag rather than
+`PLUGIN_SUFFIX`. And it runs
 `make lint` only when there is something to run: `Mk/lint.mk` in a plugins
 checkout is a one-line silent `.-include` of `../core/Mk/lint.mk` from an
 [opnsense/core](https://github.com/opnsense/core) checkout *beside* the plugins
@@ -169,6 +181,45 @@ install -m 0755 -o root -g wheel /tmp/pig-freebsd-amd64 /usr/local/bin/pig
 
 `--no-repo-update` matters: without an uplink, `pkg` would otherwise stall on a
 repository fetch first.
+
+### The plugins page will say "(misconfigured)"
+
+System → Firmware → Plugins will list **os-pig (misconfigured)** until you tell
+OPNsense about the package. The flag has a narrow meaning: the page marks a
+package misconfigured when it is installed but not named in
+`<system><firmware><plugins>` in config.xml. Installing through the GUI adds
+that name (`install.sh` calls `register.php install`); `pkg install` on the
+command line does not. Nothing about the plugin is broken - the page, the
+configd actions and the model are all live - but that list is what OPNsense
+reinstalls after a firmware update, so register it:
+
+```sh
+/usr/local/opnsense/scripts/firmware/register.php install os-pig
+grep -o '<plugins>[^<]*' /conf/config.xml      # must now contain os-pig
+```
+
+If the name is missing again a minute later, the package conflicts with itself.
+`register.php` reads every `/usr/local/opnsense/version/*` file and treats
+`product_conflicts` as a list of packages that no longer exist, so a release
+package naming `os-pig` in that field is unregistered on the next config load,
+however often you register it. `product_conflicts` comes from `PLUGIN_DEVEL`,
+not from the package name:
+
+| build | package | `product_conflicts` | `product_tier` |
+| --- | --- | --- | --- |
+| `make PLUGIN_DEVEL= package` | `os-pig` | `os-pig-devel` | 3 |
+| `make package` (the default on the development branch) | `os-pig-devel` | `os-pig` | 4 |
+
+A build that only clears the suffix (`make PLUGIN_SUFFIX=`) renames the package
+but keeps the development variant's conflicts and tier, and so gets this wrong.
+Check what is installed:
+
+```sh
+cat /usr/local/opnsense/version/pig    # product_conflicts must be os-pig-devel
+```
+
+`scripts/build-package.sh` and `scripts/build-package-linux.py` both build the
+first row; both were checked against the framework's own output.
 
 ## 5. Reload
 

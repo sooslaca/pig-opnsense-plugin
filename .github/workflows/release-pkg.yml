@@ -1,0 +1,154 @@
+# Manual-only release of the OPNsense package. Nothing here runs on a push: open
+# Actions, pick "Release the package", and the run ends with a GitHub release
+# carrying os-pig-<version>.pkg. (This file assumes the repository root is this
+# folder - it is, when this folder is its own repository.)
+#
+# The version is not a form field. It is PLUGIN_VERSION, with PLUGIN_REVISION
+# appended as `_N` when it is not 0, from net/pig/Makefile - resolved by the
+# packager and printed by its --print-pkgname. So the Makefile stays the one
+# place a release is stamped: bump it in a commit, then run this.
+#
+# Why an Ubuntu runner may build a FreeBSD package: a plugin carries no compiled
+# code, so the framework wildcards the ABI (the manifest says `FreeBSD:*:*`), and
+# this plugin declares no PLUGIN_DEPENDS, so nothing resolves against a package
+# repository. What is left of a .pkg is a manifest and a zstd tar, which
+# scripts/build-package-linux.py writes directly. The compare step below diffs
+# each build against whatever the previous release shipped, which is the tripwire
+# for that claim; FREEBSD-VM.md builds one with the real `pkg create` in a QEMU
+# guest, and `--compare` diffs those two whenever you want them checked again.
+name: Release the package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (default: the package name and version from net/pig/Makefile)"
+        required: false
+        type: string
+      prerelease:
+        description: Mark the release as a pre-release
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-package
+
+jobs:
+  package:
+    name: Build and release os-pig
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The packager needs one of three zstd paths: python 3.14's
+      # compression.zstd, the zstandard module, or the zstd command. Say which
+      # one this runner offers, so a failure later is not a mystery.
+      - name: Check the tooling
+        run: |
+          python3 -V
+          if python3 -c 'import compression.zstd' 2>/dev/null; then
+              echo "zstd: compression.zstd"
+          elif python3 -c 'import zstandard' 2>/dev/null; then
+              echo "zstd: zstandard"
+          else
+              command -v zstd
+          fi
+
+      # Generator, byte-exact expected output, the offline make-lint rules, and a
+      # package build with its payload count checked. PIG= would add "a real pig
+      # binary parses the result"; that binary lives in the pig repository, not
+      # here, so CI leaves it to whoever runs the script locally.
+      - name: Gates
+        run: sh tests/run_tests.sh
+
+      - name: Build
+        id: build
+        run: |
+          python3 -I scripts/build-package-linux.py
+          set -- dist/*.pkg
+          [ "$#" -eq 1 ] && [ -f "$1" ] \
+            || { echo "expected exactly one package in dist/, found $#"; exit 1; }
+          echo "pkg=$1" >> "$GITHUB_OUTPUT"
+          BASE=$(basename "$1" .pkg)
+          echo "name=$BASE" >> "$GITHUB_OUTPUT"
+          # register.php wants the package name, not the file name: the version
+          # is always the last dash-separated field of os-pig-1.0, so cutting it
+          # off gives os-pig (and os-pig-devel for the devel variant).
+          echo "plugin=${BASE%-*}" >> "$GITHUB_OUTPUT"
+
+      # Informational, and it should stay quiet: two builds of this tree differ
+      # only in the fields that describe the build (the plugins checkout hash and
+      # tree recorded in the generated version file, the source mtimes). Anything
+      # else means the container itself moved, so read the output above.
+      - name: Diff against the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download --pattern '*.pkg' --dir /tmp/prev 2>/dev/null; then
+            set -- /tmp/prev/*.pkg
+            echo "comparing this build against the previous release's $(basename "$1")"
+            python3 -I scripts/build-package-linux.py --out /tmp/rebuild.pkg --compare "$1" \
+              || echo "::warning::differs from the previous release beyond build-specific fields"
+          else
+            echo "no previous release to compare against"
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG: ${{ steps.build.outputs.pkg }}
+          NAME: ${{ steps.build.outputs.name }}
+          PLUGIN: ${{ steps.build.outputs.plugin }}
+          TAG_INPUT: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          TAG=${TAG_INPUT:-$NAME}
+          if [ "$PRERELEASE" = "true" ]; then EXTRA=--prerelease; else EXTRA=; fi
+
+          # Single quotes wherever the text holds a backtick: in a double-quoted
+          # bash string a backtick starts a command substitution, which is a
+          # confusing way to write "```".
+          {
+            echo "Built by \`.github/workflows/release-pkg.yml\` from ${GITHUB_SHA::9}, with no FreeBSD involved - see the comment at the top of that file, and [FREEBSD-VM.md](FREEBSD-VM.md) for building it with the real \`pkg create\`."
+            echo
+            echo 'Install on the box, no repository needed:'
+            echo
+            echo '```sh'
+            echo "pkg install --yes --no-repo-update $NAME.pkg"
+            echo '```'
+            echo
+            echo "Then register it, or **System -> Firmware -> Plugins** will list it as misconfigured and a firmware update will not bring it back (INSTALL.md step 4):"
+            echo
+            echo '```sh'
+            echo '/usr/local/opnsense/scripts/firmware/register.php install '"$PLUGIN"
+            echo '```'
+            echo
+            echo 'The package does **not** contain the pig binary: `/usr/local/bin/pig` has to be there already, from upstream'"'"'s release (`pig-freebsd-amd64.zip`) or from `make pig-freebsd`.'
+            echo
+            echo '[FREEBSD-STATUS.md](FREEBSD-STATUS.md) covers what the port does and does not do, including the kernel routes a FreeBSD build of pig cannot install. Then restart the service and open **Services -> Packet Insertion Gear**.'
+          } > /tmp/notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file /tmp/notes.md $EXTRA
+            gh release upload "$TAG" "$PKG" --clobber
+          else
+            gh release create "$TAG" "$PKG" --title "$TAG" \
+              --notes-file /tmp/notes.md $EXTRA
+          fi
+          gh release view "$TAG" --json tagName,url,assets \
+            --jq '"released \(.tagName): \(.url) (\(.assets | length) asset)"'
+
+      - name: Artifact summary
+        env:
+          PKG: ${{ steps.build.outputs.pkg }}
+        run: |
+          {
+            echo "| file | size | sha256 |"
+            echo "| --- | --- | --- |"
+            printf '| `%s` | %s B | `%s` |\n' \
+              "$(basename "$PKG")" "$(stat -c %s "$PKG")" "$(sha256sum "$PKG" | cut -d' ' -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"

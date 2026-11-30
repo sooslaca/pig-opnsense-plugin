@@ -1,9 +1,13 @@
-# Build output. scripts/build-package-linux.py writes here; the plugins build
-# system writes net/pig/work/ when the plugin is copied into a checkout.
+# Everything here is a build product, never a source file: the way to hand a
+# package to somebody is the GitHub release, not a commit.
+#   dist/   scripts/build-package-linux.py writes here by default
+#   work/   the plugins build system writes net/pig/work/ inside a checkout
+#   *.pkg   a build sent somewhere other than dist/ by -o
+# A package you genuinely want in the tree still goes in with `git add -f`.
 dist/
 work/
+*.pkg
 
-# tests/run_tests.sh works in a mktemp directory, but a stray generator run
-# leaves these behind.
-*.toml.out
+# The packager grows a __pycache__ whenever a test imports it as a module
+# rather than running it as a script.
 __pycache__/
