@@ -8,10 +8,12 @@
 #
 #   sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig
 #
-# It installs the package, places the binary, regenerates the configd templates
-# and restarts configd so the new actions show up. It does not enable the
-# service and it does not open a firewall port: both are done in the GUI, see
-# INSTALL.md. Nothing here contacts a package repository.
+# It installs the package, registers it with OPNsense, places the binary,
+# regenerates the configd templates and restarts configd so the new actions show
+# up. It does not enable the service and it does not open a firewall port: both
+# are done in the GUI, see INSTALL.md. Nothing here contacts a package
+# repository, and nothing here needs to: see INSTALL.md step 4 for what the
+# plugins page will say afterwards, and step 10 for how to take it out again.
 
 set -eu
 
@@ -44,6 +46,33 @@ pkg install --yes --no-repo-update "$PKG" || {
     exit 1
 }
 
+# OPNsense keeps its own list of plugin names in config.xml, under
+# <system><firmware><plugins>, and reinstalls from that list after a firmware
+# update. The GUI maintains it; `pkg install` does not touch it, which is why a
+# hand-installed package shows as "(misconfigured)" on the plugins page.
+# register.php is core's own tool for it, called here the way
+# firmware/install.sh calls it. It only accepts a name whose files are on disk,
+# hence running it after the install rather than before.
+BASE=$(basename "$PKG" .pkg)
+PLUGIN=${BASE%-*}
+# A file named with no version (os-pig.pkg) must not lose a second field.
+case $PLUGIN in os-*) ;; *) PLUGIN=$BASE ;; esac
+REGISTER=/usr/local/opnsense/scripts/firmware/register.php
+if [ -f "$REGISTER" ]; then
+    printf 'registering %s with OPNsense\n' "$PLUGIN"
+    "$REGISTER" install "$PLUGIN" \
+        || printf 'warning: registration failed, do it by hand: see INSTALL.md\n' >&2
+    if grep -q "<plugins>.*$PLUGIN" /conf/config.xml 2>/dev/null; then
+        printf '  it is in /conf/config.xml\n'
+    else
+        printf 'warning: %s is not in /conf/config.xml; the plugins page will say\n' "$PLUGIN" >&2
+        printf '         "(misconfigured)" and a firmware update will drop the plugin.\n' >&2
+        printf '         See INSTALL.md step 4 before relying on it.\n' >&2
+    fi
+else
+    printf 'note: %s is missing, so this is not an OPNsense box: no registration\n' "$REGISTER" >&2
+fi
+
 printf 'installing the pig binary as /usr/local/bin/pig\n'
 install -m 0755 -o root -g wheel "$BINARY" /usr/local/bin/pig
 
@@ -75,3 +104,9 @@ that is outside that address needs a System -> Routes entry. Run
 "configctl pig restart" afterwards and watch /var/log/pig.out for the
 generator saying so. FREEBSD-STATUS.md explains why.
 END
+
+printf 'To take it out again: "configctl pig stop", then\n\n  sh %s remove %s\n\n' \
+    "$REGISTER" "$PLUGIN"
+printf 'not "pkg delete %s" on its own, which leaves the name registered: the\n' "$PLUGIN"
+printf 'plugins page would say "(missing)" and the next firmware update would try\n'
+printf 'to install it from a repository this box may not have. INSTALL.md step 10.\n'

@@ -368,17 +368,46 @@ leave pig appending to an unlinked inode while `/var/log/pig.log` stayed empty.
 
 ## 10. Removing it
 
+Stop the service, then remove it the way OPNsense does, with its own script:
+
 ```sh
 configctl pig stop
-pkg delete os-pig
+/usr/local/opnsense/scripts/firmware/remove.sh os-pig
 ```
 
-`+POST_DEINSTALL` runs the configure hook, which drops the service and its
+which is three commands in order - `pkg remove -y`, then `register.php remove`,
+then `pkg autoremove -y` - and prints each one as it runs. Nothing in it reads a
+repository, so it works with no uplink. (Its counterpart `install.sh` is the one
+that does not: it insists the core package in the repository be no newer than the
+one installed, which an offline box cannot show. That is why step 4 installs by
+hand instead of calling it.) The same thing through configd, which is what the
+**System → Firmware → Plugins** page calls, detaches and returns at once:
+
+```sh
+configctl firmware remove os-pig
+```
+
+**Do not stop at `pkg delete os-pig`.** That leaves the name in
+`<system><firmware><plugins>`, and it comes back to bite in both directions: the
+page lists **os-pig (missing)**, and the next firmware update walks that list and
+runs `pkg install -y os-pig` for anything absent - a command with no repository
+to install from on a box like this. If you did use `pkg delete`, finish the job:
+
+```sh
+/usr/local/opnsense/scripts/firmware/register.php remove os-pig
+```
+
+and that order is not a suggestion. `register.php remove` unregisters a name only
+when it can no longer find it on disk - it looks for
+`/usr/local/opnsense/version/pig` - so unregistering before the package is gone
+does nothing at all.
+
+Either path runs `+POST_DEINSTALL`, which drops the service and its
 firewall-less state. The generated `/usr/local/etc/pig/pig.toml`, the logs, the
 certificates and `/usr/local/bin/pig` stay: `pkg` cannot know they are
-theirs. Remove them by hand if you want a clean box. Roll back a bad install by
-installing the previous `.pkg` the same way — the model version has not moved,
-so no migration runs against your existing settings.
+theirs. Remove them by hand if you want a clean box. To roll back, remove it as
+above and `pkg install --yes --no-repo-update` the previous `.pkg` - the model
+version has not moved, so no migration runs against your existing settings.
 
 ## 11. High availability / XMLRPC
 
