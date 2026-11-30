@@ -8,7 +8,22 @@
 
 . /etc/rc.subr
 
-name=os-pig
+# The file keeps the dashed spelling the package installs it under, and so does
+# the PROVIDE line above: those are names, not shell variables. `name` is both,
+# and must not contain a dash. rc.subr evaluates $${name}_env,
+# $${name}_svcj_options and the rest of that list, and with a dash in the name
+# `$os-pig_env` expands as the empty $os followed by the literal -pig_env, which
+# then reaches `export` as a bad variable name and `start` aborts before anything
+# of ours runs:
+#
+#   os-pig: unknown service jail option: -pig_svcj_options   (exit 2)
+#
+# Upstream names its scripts the same way for the same reason - os-relayd sets
+# name="osrelayd" - and the configd fragment therefore goes to
+# /etc/rc.conf.d/ospig, because load_rc_config reads the file named after its
+# argument. Both halves have to move together; see
+# service/templates/OPNsense/Pig/+TARGETS.
+name=ospig
 rcvar=ospig_enable
 
 start_precmd=ospig_precmd

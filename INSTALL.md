@@ -327,7 +327,7 @@ GUI will not do for you.
 ```sh
 configctl pig status
 #  os-pig is running as pid 12345.
-ps -p `cat /var/run/os-pig.pid` -o args=         # pig -config /usr/local/etc/pig/pig.toml
+ps -p `cat /var/run/ospig.pid` -o args=          # pig -config /usr/local/etc/pig/pig.toml
 head -20 /usr/local/etc/pig/pig.toml             # what the model produced
 tail -20 /var/log/pig.log                        # tunnels coming up
 pluginctl -S | grep -A3 '"name": "pig"'          # service metadata

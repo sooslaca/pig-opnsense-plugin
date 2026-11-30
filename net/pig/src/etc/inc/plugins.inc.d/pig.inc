@@ -33,7 +33,9 @@
  */
 
 if (!defined('PIG_PIDFILE')) {
-    define('PIG_PIDFILE', '/var/run/os-pig.pid');
+    /* /var/run/ospig.pid: the rc script's `name` is ospig, and the pid file is
+     * named after it. A dash there is not a typo - see the script. */
+    define('PIG_PIDFILE', '/var/run/ospig.pid');
 }
 
 /**

@@ -38,7 +38,7 @@ net/pig/                      the plugin, as a plugins checkout expects it
     controllers/OPNsense/Pig/ page, general/tunnel/service APIs, two forms
     views/OPNsense/Pig/       index.volt: Settings and Tunnels tabs
     service/conf/actions.d/   actions_pig.conf -> configctl pig start|stop|...
-    service/templates/        ospig -> /etc/rc.conf.d/os-pig
+    service/templates/        ospig -> /etc/rc.conf.d/ospig
     scripts/OPNsense/Pig/     generate_config.py: database -> TOML
 tests/                        fixtures, expected output, the two checkers
 scripts/                      build the package, with or without FreeBSD, install it, build the binary
@@ -54,14 +54,14 @@ GUI (Services -> Packet Insertion Gear)
   -> /usr/local/etc/rc.d/os-pig restart
        start_precmd: kldload -n if_tun, then
          generate_config.py -c /conf/config.xml -o /usr/local/etc/pig/pig.toml
-       start: pig -config ..., pid in /var/run/os-pig.pid
+       start: pig -config ..., pid in /var/run/ospig.pid
 ```
 
 Nothing is written to `/usr/local/etc/pig/pig.toml` by hand. It is generated
 from the database on every start, so what runs is what the GUI shows, and a
 config restore regenerates it correctly on next start.
 
-`ospig_enable` in `/etc/rc.conf.d/os-pig` comes from the same `enabled` flag,
+`ospig_enable` in `/etc/rc.conf.d/ospig` comes from the same `enabled` flag,
 rendered by the configd template, so boot follows the GUI too.
 
 ## Air-gapped by construction
