@@ -42,7 +42,7 @@ jobs:
     name: Build and release os-pig
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The packager needs one of three zstd paths: python 3.14's
       # compression.zstd, the zstandard module, or the zstd command. Say which
