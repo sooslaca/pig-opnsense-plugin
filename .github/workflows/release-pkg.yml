@@ -127,6 +127,8 @@ jobs:
             echo '/usr/local/opnsense/scripts/firmware/register.php install '"$PLUGIN"
             echo '```'
             echo
+            echo "The page will still read \`(orphaned)\`, with \`unknown-repository\` and tier 4 - that is what a package belonging to no repository looks like, and core hard-codes tier 4 for anything the OPNsense repository does not provide. [INSTALL.md](INSTALL.md) step 4 explains all three, including the local \`file://\` repository that makes it read \`(installed)\` and lets a firmware update reinstall the plugin without an uplink."
+            echo
             echo 'The package does **not** contain the pig binary: `/usr/local/bin/pig` has to be there already, from upstream'"'"'s release (`pig-freebsd-amd64.zip`) or from `make pig-freebsd`.'
             echo
             echo '[FREEBSD-STATUS.md](FREEBSD-STATUS.md) covers what the port does and does not do, including the kernel routes a FreeBSD build of pig cannot install. Then restart the service and open **Services -> Packet Insertion Gear**.'

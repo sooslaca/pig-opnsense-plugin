@@ -182,16 +182,40 @@ install -m 0755 -o root -g wheel /tmp/pig-freebsd-amd64 /usr/local/bin/pig
 `--no-repo-update` matters: without an uplink, `pkg` would otherwise stall on a
 repository fetch first.
 
-### The plugins page will say "(misconfigured)"
+### What the plugins page will say about it
 
-System → Firmware → Plugins will list **os-pig (misconfigured)** until you tell
-OPNsense about the package. The flag has a narrow meaning: the page marks a
-package misconfigured when it is installed but not named in
-`<system><firmware><plugins>` in config.xml. Installing through the GUI adds
-that name (`install.sh` calls `register.php install`); `pkg install` on the
-command line does not. Nothing about the plugin is broken - the page, the
-configd actions and the model are all live - but that list is what OPNsense
-reinstalls after a firmware update, so register it:
+The status column is built from two facts and nothing else: whether the package
+is named in `<system><firmware><plugins>` in config.xml (the page's
+`configured`), and whether any configured repository offers it (`provided`, from
+`pkg rquery`). Four combinations, from `firmware.volt`:
+
+| the page says | it means | act? |
+| --- | --- | --- |
+| (installed) | registered, and a repository offers it | no |
+| (orphaned) | registered, no repository offers it | no - see below |
+| (misconfigured) | installed, not registered | **yes: register it** |
+| (missing) | registered, not installed | **yes: reinstall it** |
+
+**"(orphaned)" and a repository of `unknown-repository` are the same fact, and
+they are correct.** A package installed from a file belongs to no repository,
+and the page reads pkg's own answers (FreeBSD 15.1 guest, pkg 2.x):
+
+```sh
+pkg query "name=%n repo=%R automatic=%a" os-pig
+#   name=os-pig repo=unknown-repository automatic=0
+pkg rquery -U %n | grep -c '^os-pig$'
+#   0
+```
+
+`%R` names the repository a package arrived from, and a file install has none.
+`rquery` searches repositories, finds nothing, so `provided` is 0 and the label
+is "(orphaned)". Nothing is broken: the GUI page, the configd actions and the
+model are all live. The one thing it costs is described at the end of this
+section.
+
+**"(misconfigured)" is the one to fix.** Installing through the GUI adds the
+name to that config.xml list (`install.sh` calls `register.php install`);
+`pkg install` on the command line does not, so do it once:
 
 ```sh
 /usr/local/opnsense/scripts/firmware/register.php install os-pig
@@ -212,14 +236,48 @@ not from the package name:
 
 A build that only clears the suffix (`make PLUGIN_SUFFIX=`) renames the package
 but keeps the development variant's conflicts and tier, and so gets this wrong.
-Check what is installed:
+
+**A tier of 4 on that page is not your annotation.** The controller starts every
+plugin row at `$plugin['tier'] = '4'` and replaces it only for a package that the
+`OPNsense` or `SunnyValley` repository provides
+(`FirmwareController.php:916-922`), so every third-party plugin on every box
+reads tier 4 whatever it declares. The real `product_tier` is in the version
+file, which is also where the conflicts question is answered:
 
 ```sh
-cat /usr/local/opnsense/version/pig    # product_conflicts must be os-pig-devel
+cat /usr/local/opnsense/version/pig
+#   product_conflicts: os-pig-devel     product_tier: 3
 ```
 
 `scripts/build-package.sh` and `scripts/build-package-linux.py` both build the
-first row; both were checked against the framework's own output.
+first row of that table; both were checked against the framework's own output.
+
+**What "(orphaned)" actually costs.** That config.xml list is what a firmware
+update reinstalls from: `sync.subr.sh` walks it and runs `pkg install -y os-pig`
+for anything missing - and `pkg install` needs a repository. With no uplink and
+no repository holding the file, that single command is all that fails, so either
+reinstall the `.pkg` by hand after a major update, or give the box a repository
+of its own, which needs no network:
+
+```sh
+mkdir -p /var/db/pkg-local /usr/local/etc/pkg/repos
+cp os-pig-1.0.pkg /var/db/pkg-local/
+pkg repo /var/db/pkg-local
+printf 'local: { url: "file:///var/db/pkg-local", priority: 10, enabled: true }\n' \
+    > /usr/local/etc/pkg/repos/os-pig.conf
+pkg update -r local && pkg rquery -r local %n-%v
+#   os-pig-1.0
+```
+
+Measured in the guest: afterwards `pkg rquery` answers `os-pig-1.0 repo=local`,
+which is exactly what turns the label into "(installed)". Run `pkg repo` again
+whenever a new version lands, or the repository will keep offering the older
+one. `--no-repo-update` still covers every other install on the box.
+
+Two details of that recipe. The directory is outside `/var/cache/pkg` because
+`pkg clean` walks the cache and sweeps what it decides is unneeded. And a hand-
+installed package has `automatic=0` - the `%a` field above - which is what keeps
+it out of the reach of the `pkg autoremove` that the same firmware sync runs.
 
 ## 5. Reload
 
