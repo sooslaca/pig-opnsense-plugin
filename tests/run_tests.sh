@@ -20,6 +20,12 @@
 #   SKIP_LINT=1 ./tests/run_tests.sh      # generator tests only
 #   SKIP_PKG=1  ./tests/run_tests.sh      # skip the package build
 #
+# It also checks the two things a byte comparison cannot see: that a bad
+# interface name is refused with a warning instead of reaching the kernel, and
+# - when php is installed, which the plugins tree needs for its own lint anyway -
+# that the pig_devices() hook returns what OPNsense core expects of it, which is
+# what makes a firewall rule for a tunnel possible at all.
+#
 # After the comparison it runs tests/lint_plugin.py, the offline stand-in for
 # the plugins tree's `make lint`, so this one command is both gates.
 #
@@ -119,6 +125,65 @@ printf '<?xml version="1.0"?>\n<opnsense/>\n' >"$WORK/empty.xml"
 "$PY" -I "$GEN" --check -c "$WORK/empty.xml" >/dev/null 2>&1 \
     || fail "an empty config database must not be an error"
 printf 'ok   empty database\n'
+
+# --------------------------------------------------------------------------
+# interface names: a name the kernel would refuse, or one two adapters both
+# claim, is dropped with a warning here rather than passed on, where it would
+# fail the tunnel at startup instead of the form.
+# --------------------------------------------------------------------------
+cat >"$WORK/names.xml" <<'EOF'
+<?xml version="1.0"?>
+<opnsense><OPNsense><Pig version="1.0.0">
+  <enabled>1</enabled>
+  <adapter_name>pigshare</adapter_name>
+  <tunnel>
+    <item uuid="a"><enabled>1</enabled><name>one</name><direction>listen</direction>
+      <listen_port>4444</listen_port><adapter_name>pig0</adapter_name></item>
+    <item uuid="b"><enabled>1</enabled><name>two</name><direction>listen</direction>
+      <listen_port>4445</listen_port><adapter_name>pig0</adapter_name></item>
+    <item uuid="c"><enabled>1</enabled><name>three</name><direction>listen</direction>
+      <listen_port>4446</listen_port><adapter_name>has-dash</adapter_name></item>
+  </tunnel>
+</Pig></OPNsense></opnsense>
+EOF
+names_err="$WORK/names.err"
+names_out="$WORK/names.toml"
+"$PY" -I "$GEN" -c "$WORK/names.xml" -o "$names_out" 2>"$names_err" \
+    || fail "a config with unusable interface names must still render"
+
+expect_warning() {
+    if ! grep -q "$1" "$names_err"; then
+        printf 'FAIL: no warning matching "%s" on stderr:\n' "$1" >&2
+        cat "$names_err" >&2
+        exit 1
+    fi
+}
+expect_warning "already claims the name 'pig0'"
+expect_warning "is not a usable interface name"
+expect_warning "adapter_name 'pigshare' was ignored"
+
+if [ "$(grep -c 'adapter_name = "pig0"' "$names_out")" != "1" ]; then
+    printf 'FAIL: one name must be handed to one adapter:\n' >&2
+    cat "$names_out" >&2
+    exit 1
+fi
+if grep -q 'has-dash' "$names_out"; then
+    fail "an unusable interface name reached the configuration"
+fi
+printf 'ok   unusable and duplicate interface names are refused with a warning\n'
+
+# --------------------------------------------------------------------------
+# the core contract: pig_devices() is what puts a tunnel on OPNsense's
+# interface assignment list, and its return shape is defined by core
+# (plugins_devices()). Needs php, which the plugins tree also needs for its own
+# lint, so this is skipped rather than failed when php is absent.
+# --------------------------------------------------------------------------
+DEVICES_TEST="$ROOT/tests/pig_devices_test.php"
+if command -v php >/dev/null 2>&1; then
+    php "$DEVICES_TEST" || fail "pig_devices() does not hold up (see tests/pig_devices_test.php)"
+else
+    printf 'note: no php on this machine, tests/pig_devices_test.php was not run\n'
+fi
 
 # --------------------------------------------------------------------------
 # packaging: scripts/build-package-linux.py writes the .pkg without FreeBSD by

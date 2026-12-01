@@ -88,3 +88,109 @@ function pig_xmlrpc_sync()
 
     return [$result];
 }
+
+/**
+ * The tun devices this plugin names, for the interface assignment list.
+ *
+ * This hook is what makes a firewall rule for a tunnel possible, and it is the
+ * only way to get one. Core builds the list of assignable devices from the
+ * hardware interfaces plus whatever plugins return from a <name>_devices()
+ * hook, and it drops every device whose leading letters are on its list of
+ * virtual device types (interfaces_virtual_patterns() in interfaces.lib.inc)
+ * from the hardware half. tun is on that list, so a tun device can only reach
+ * the list through a hook - which is exactly how OpenVPN (ovpnc*, ovpns*) and
+ * WireGuard (wg*) get theirs ruled. The names pig takes when it is not told
+ * otherwise are tun0, tun1, ..., invisible here and renumbered whenever
+ * anything else opens a tunnel first, so nothing can be written for them.
+ *
+ * Only named adapters are offered: an unnamed one is a tun device, and its name
+ * is not known here, nor stable. A tunnel with an Interface name set becomes an
+ * assignable device, and assigning it gives the tunnel a firewall rules tab.
+ * The same rule keeps Configuration -> Interfaces -> Overview honest: core will
+ * not let an IP type be configured on a device matching the pattern below,
+ * which is right because pig owns the address on these devices.
+ */
+function pig_devices()
+{
+    $names = [];
+
+    if (!pig_enabled()) {
+        return [];
+    }
+
+    /*
+     * The same shape the model masks and generate_config.py re-checks: the value
+     * is read straight from the configuration database here, which may hold a
+     * name written by an older plugin or by hand.
+     */
+    $usable = '/^[A-Za-z][A-Za-z0-9]{0,14}$/';
+    $model = new \OPNsense\Pig\Pig();
+    $connect = false;
+
+    foreach ($model->tunnel->iterateItems() as $node) {
+        if ((string)$node->enabled !== '1') {
+            continue;
+        }
+        if ((string)$node->direction === 'connect') {
+            $connect = true;
+        }
+        $device = trim((string)$node->adapter_name);
+        if ($device === '' || !preg_match($usable, $device) || isset($names[$device])) {
+            continue;
+        }
+        $description = (string)$node->description;
+        $names[$device] = [
+            'descr' => sprintf('%s (pig %s %s)', $device, (string)$node->direction, (string)$node->name),
+            'ifdescr' => $description,
+            'name' => $device,
+        ];
+    }
+
+    /*
+     * The shared adapter, which connect tunnels without an Interface name of
+     * their own use. Like generate_config.py, it is only offered when a connect
+     * tunnel exists to take it: a listen tunnel always carries its own adapter,
+     * so a hub would otherwise be offered a device that is never created.
+     */
+    $shared = trim((string)$model->adapter_name);
+    if ($connect && $shared !== '' && preg_match($usable, $shared) && !isset($names[$shared])) {
+        $names[$shared] = [
+            'descr' => sprintf('%s (pig shared adapter)', $shared),
+            'ifdescr' => '',
+            'name' => $shared,
+        ];
+    }
+
+    if (empty($names)) {
+        return [];
+    }
+
+    /*
+     * Exact names, not a prefix: a prefix would extend the "no IP configuration
+     * on a tunnel interface" rule to every device that happens to start the same
+     * way, and these names are chosen by the operator, not by this plugin.
+     */
+    return [[
+        'function' => 'pig_prepare',
+        'typedescr' => gettext('Packet Insertion Gear'),
+        'configurable' => false,
+        'pattern' => '^(' . implode('|', array_map('preg_quote', array_keys($names))) . ')$',
+        'type' => 'pig',
+        'volatile' => true,
+        'reload' => false,
+        'names' => $names,
+    ]];
+}
+
+/**
+ * Registration function core calls while configuring interfaces, once per
+ * device named above. Deliberately does nothing: the devices belong to the pig
+ * daemon, which creates them when it starts and destroys them when it exits, so
+ * the only thing a call here could usefully do is start a service that the
+ * operator controls. Reopening the tunnels on every interface apply would drop
+ * every tunnel on the box to rename one of them, and 'reload' => false above
+ * keeps the call away from the interface reload path as well.
+ */
+function pig_prepare($device)
+{
+}

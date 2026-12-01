@@ -19,8 +19,12 @@ address = "127.0.0.1"
 port = 4444
 
 [tunnels.adapter]
+adapter_type = "tun"
+
+[tunnels.adapter.adapter_config]
 tunnel_address = ["10.66.0.1/24"]
 mtu = 1420
+adapter_name = "pighub"
 
 [tunnels.tls]
 cert_file = "@CERTDIR@/hub-cert.pem"

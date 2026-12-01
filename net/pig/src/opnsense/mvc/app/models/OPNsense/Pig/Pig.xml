@@ -29,6 +29,10 @@
             <AsList>Y</AsList>
             <ValidationMessage>Enter one or more network addresses, separated by commas.</ValidationMessage>
         </tunnel_address>
+        <adapter_name type="TextField">
+            <Mask>/^[A-Za-z][A-Za-z0-9]{0,14}$/</Mask>
+            <ValidationMessage>An interface name is one letter followed by letters or digits, at most 15 characters.</ValidationMessage>
+        </adapter_name>
         <tunnel type="ArrayField">
             <enabled type="BooleanField">
                 <Default>1</Default>
@@ -88,6 +92,10 @@
                 <MaximumValue>9000</MaximumValue>
                 <ValidationMessage>MTU needs to be an integer value between 576 and 9000.</ValidationMessage>
             </mtu>
+            <adapter_name type="TextField">
+                <Mask>/^[A-Za-z][A-Za-z0-9]{0,14}$/</Mask>
+                <ValidationMessage>An interface name is one letter followed by letters or digits, at most 15 characters.</ValidationMessage>
+            </adapter_name>
             <cert_file type="TextField">
                 <Mask>/^\/[A-Za-z0-9._\/+-]{1,254}$/</Mask>
                 <ValidationMessage>Certificate path must be an absolute path on this machine.</ValidationMessage>

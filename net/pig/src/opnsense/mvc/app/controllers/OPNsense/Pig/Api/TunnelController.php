@@ -54,6 +54,7 @@ class TunnelController extends ApiMutableModelControllerBase
                 'connect_address',
                 'connect_port',
                 'tunnel_address',
+                'adapter_name',
                 'description'
             ]
         );

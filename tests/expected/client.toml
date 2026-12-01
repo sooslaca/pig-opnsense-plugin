@@ -10,8 +10,12 @@ file = "/var/log/pig.log"
 rotate_size = "10m"
 
 [adapter]
+adapter_type = "tun"
+
+[adapter.adapter_config]
 tunnel_address = ["10.66.0.2/24"]
 mtu = 1420
+adapter_name = "pigclient"
 
 [[tunnels]]
 name = "uplink"

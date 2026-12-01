@@ -28,6 +28,7 @@ import argparse
 import ipaddress
 import os
 import platform
+import re
 import sys
 import xml.etree.ElementTree as ElementTree
 
@@ -64,6 +65,19 @@ LOG_ROTATE_SIZE = "10m"
 # in the kernel. See FREEBSD-STATUS.md.
 PIG_INSTALLS_ROUTES = platform.system() != "FreeBSD"
 
+# What a tun device may be called, as one shape used in three places: the model
+# mask, the warning below and the interface name OPNsense will list.
+#
+# 15 characters because that is IFNAMSIZ - 1, the longest name the kernel stores,
+# and a letter first because the kernel derives the driver from the leading
+# letters of a name; a name of only digits is not a name. Letters and digits only
+# so that no separator is mistaken for a unit number: "tun0" and "pig0" both read
+# as driver tun or pig plus unit 0 to anything that splits names that way, and
+# OPNsense is one of those - it hides every device whose leading letters are on
+# its list of virtual device types, tun among them, which is the whole reason to
+# choose a name here. See FREEBSD-STATUS.md and INSTALL.md.
+DEVICE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,14}$")
+
 # Where the model is mounted. The first hit wins; the rest are kept so the
 # generator keeps working on a config written by an older layout.
 SECTION_PATHS = (
@@ -82,7 +96,7 @@ ROW_TAGS = (
     "listen_address", "listen_port", "cert_file", "key_file", "client_ca",
     "connect_address", "connect_port", "reconnect_interval",
     "ca_file", "client_cert", "client_key", "insecure",
-    "tunnel_address", "mtu", "tunnel_routes", "bypass_routes", "description",
+    "tunnel_address", "mtu", "adapter_name", "tunnel_routes", "bypass_routes", "description",
 )
 
 warnings = []
@@ -137,6 +151,31 @@ def as_int(value, field, minimum, maximum, default):
         warn("%s %d out of range %d..%d, using %d" % (field, number, minimum, maximum, default))
         return default
     return number
+
+
+def device_name(value, label, taken):
+    """Interface name to ask the kernel for, or "" to let the kernel name it.
+
+    The GUI masks the same shape, so this is the second look: the value reaches
+    the kernel through an ioctl, and a name the kernel rejects fails the tunnel
+    at startup instead of failing the form. A name already claimed is dropped for
+    the same reason - two adapters asking for one name cannot both come up, and
+    which of them wins is not worth guessing at.
+    """
+    if value == "":
+        return ""
+    if not DEVICE_NAME.match(value):
+        warn("%s: '%s' is not a usable interface name (one letter, then letters and "
+             "digits, at most 15 characters), so the kernel will name this adapter"
+             % (label, value))
+        return ""
+    if value in taken:
+        warn("%s: another adapter already claims the name '%s', so the kernel will "
+             "name this adapter; two adapters with one name cannot both come up"
+             % (label, value))
+        return ""
+    taken.add(value)
+    return value
 
 
 def is_ip_literal(host):
@@ -323,6 +362,8 @@ def read_tunnels(pig):
             "description": text(row, "description"),
             "tunnel_address": split_list(texts(row, "tunnel_address")),
             "mtu": as_int(text(row, "mtu"), "tunnel '%s' mtu" % name, 576, 9000, None),
+            # Validated in render(), where the names already claimed are known.
+            "adapter_name": text(row, "adapter_name"),
             "routes": read_routes(row, name),
         }
 
@@ -388,6 +429,7 @@ def render(pig):
         log_level = DEFAULT_LOG_LEVEL
     global_mtu = as_int(text(pig, "mtu"), "mtu", 576, 9000, DEFAULT_MTU)
     global_address = split_list(texts(pig, "tunnel_address"))
+    global_name = text(pig, "adapter_name")
 
     tunnels = read_tunnels(pig)
     if not PIG_INSTALLS_ROUTES:
@@ -411,11 +453,48 @@ def render(pig):
     # Emitting it only when a connect tunnel exists keeps listen-only setups
     # from getting an unused adapter (a listen tunnel always carries its own).
     connect_tunnels = [spec for spec in tunnels if spec["direction"] == "connect"]
+
+    # Names are handed out here rather than where they are read, so that the
+    # order of claim is the order of the file: the shared adapter first, then
+    # the tunnels. A name dropped for being unusable leaves that adapter on the
+    # kernel default, which is what a build without the adapter_name option does
+    # for every adapter, so the warning is the whole difference.
+    claimed = set()
+    if connect_tunnels:
+        shared_name = device_name(global_name, "adapter_name", claimed)
+    elif global_name != "":
+        shared_name = ""
+        warn("adapter_name '%s' was ignored: only connect tunnels share an adapter, "
+             "and no enabled connect tunnel was found, so no adapter could carry it"
+             % global_name)
+    else:
+        shared_name = ""
+
+    for spec in tunnels:
+        spec["adapter_name"] = device_name(spec["adapter_name"],
+                                           "tunnel '%s' adapter_name" % spec["name"], claimed)
+        if (spec["adapter_name"] and spec["direction"] == "connect"
+                and not spec["tunnel_address"]):
+            warn("tunnel '%s': the device name gives the tunnel an adapter of its own, and "
+                 "with no tunnel address of its own that adapter takes a generated address "
+                 "at every start instead of the default one; set a tunnel address to keep "
+                 "the address predictable" % spec["name"])
+
     if connect_tunnels:
         lines.append("[adapter]")
+        lines.append("adapter_type = %s" % toml_string("tun"))
+        lines.append("")
+        # Settings belong in adapter_config: pig's decoder reads only
+        # adapter_type and adapter_config out of the adapter table and ignores
+        # every other key there, so a tunnel_address written directly under
+        # [adapter] is silently discarded and the adapter gets a generated
+        # address instead of the one from the GUI.
+        lines.append("[adapter.adapter_config]")
         if global_address:
             lines.append("tunnel_address = %s" % toml_array(global_address))
         lines.append("mtu = %d" % global_mtu)
+        if shared_name:
+            lines.append("adapter_name = %s" % toml_string(shared_name))
         lines.append("")
 
     for spec in tunnels:
@@ -438,9 +517,14 @@ def render(pig):
             # A listen tunnel must have its own adapter: the pool of addresses
             # handed out to connecting peers is taken from this subnet.
             lines.append("[tunnels.adapter]")
+            lines.append("adapter_type = %s" % toml_string("tun"))
+            lines.append("")
+            lines.append("[tunnels.adapter.adapter_config]")
             if spec["tunnel_address"]:
                 lines.append("tunnel_address = %s" % toml_array(spec["tunnel_address"]))
             lines.append("mtu = %d" % (spec["mtu"] or global_mtu))
+            if spec["adapter_name"]:
+                lines.append("adapter_name = %s" % toml_string(spec["adapter_name"]))
             lines.append("")
             if spec["cert_file"] and spec["key_file"]:
                 lines.append("[tunnels.tls]")
@@ -457,15 +541,21 @@ def render(pig):
             lines.append("address = %s" % toml_string(spec["connect_address"]))
             lines.append("port = %d" % spec["connect_port"])
             lines.append("")
-            if spec["tunnel_address"]:
-                # Per tunnel adapter overrides the shared [adapter].
+            # An address, an MTU or a device name of its own means an adapter of
+            # its own, which overrides the shared [adapter] above. A device name
+            # is what makes the difference visible: the adapter is the tun device,
+            # so naming it is what gives the tunnel an interface that survives a
+            # restart and that OPNsense will list for a firewall rule.
+            if spec["tunnel_address"] or spec["mtu"] or spec["adapter_name"]:
                 lines.append("[tunnels.adapter]")
-                lines.append("tunnel_address = %s" % toml_array(spec["tunnel_address"]))
-                lines.append("mtu = %d" % (spec["mtu"] or global_mtu))
+                lines.append("adapter_type = %s" % toml_string("tun"))
                 lines.append("")
-            elif spec["mtu"]:
-                lines.append("[tunnels.adapter]")
-                lines.append("mtu = %d" % spec["mtu"])
+                lines.append("[tunnels.adapter.adapter_config]")
+                if spec["tunnel_address"]:
+                    lines.append("tunnel_address = %s" % toml_array(spec["tunnel_address"]))
+                lines.append("mtu = %d" % (spec["mtu"] or global_mtu))
+                if spec["adapter_name"]:
+                    lines.append("adapter_name = %s" % toml_string(spec["adapter_name"]))
                 lines.append("")
             if spec["insecure"]:
                 lines.append("[tunnels.tls]")

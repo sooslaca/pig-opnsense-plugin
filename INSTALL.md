@@ -464,12 +464,15 @@ configctl configd actions | grep '^pig '
 
 ## 6. Configure in the GUI
 
-**Services → Packet Insertion Gear.** Settings tab: enable, log level, MTU.
-Tunnels tab: one row per tunnel — name, direction (`listen` on the hub,
-`connect` on the client), protocol, address/port, tunnel network, the
-certificate paths, and the networks each side should carry. Save, then
+**Services → Packet Insertion Gear.** Settings tab: enable, log level, MTU, and
+the name of the adapter the connect tunnels share. Tunnels tab: one row per
+tunnel — name, direction (`listen` on the hub, `connect` on the client),
+protocol, address/port, tunnel network, the certificate paths, the networks each
+side should carry, and the name to give that tunnel's interface. Save, then
 **Apply**. Apply regenerates `/usr/local/etc/pig/pig.toml` and restarts pig —
-a restart, not a reload, because pig cannot re-read its configuration.
+a restart, not a reload, because pig cannot re-read its configuration. The names
+are what turn a tunnel into something you can write rules for, which is the next
+section.
 
 Certificates: [PKI.md](PKI.md) makes a CA and both leaf pairs with `openssl`
 and no network.
@@ -481,6 +484,54 @@ The plugin never writes firewall rules. On the hub, allow the tunnel's
 (**Firewall → Rules**). Expecting a plugin to open a port on a production
 firewall is a bad default, so this is deliberate and it is the one thing the
 GUI will not do for you.
+
+### Giving a tunnel an interface of its own
+
+That rule is for the underlink. A rule *on* the tunnel - only the far networks
+in, say, or the tunnel kept off the LAN - needs the tunnel to be an interface
+in its own right, and out of the box it is not.
+
+pig names a tun device `tun0`, `tun1`, …, and core will not let you assign one.
+Its list of assignable devices is the hardware it finds minus every device whose
+leading letters name a virtual type, and `tun` is on that list
+(`interfaces_virtual_patterns()` in `interfaces.lib.inc`), so a `tun` device is
+invisible however tidy your configuration is. OpenVPN's `ovpnc1` and WireGuard's
+`wg0` are visible because those plugins hand their devices to core by name; so
+does this one, for every tunnel you name. The number is another reason to name
+them: it is whatever the kernel had free at startup, so a rule written for a
+`tun0` can find itself attached to a different tunnel the next reboot.
+
+**Services → Packet Insertion Gear → Tunnels → the tunnel → Interface name.**
+One name per tunnel: a letter, then letters and digits, at most 15 characters,
+unique across tunnels - `pighub`, or `pig0` if you like the way OPNsense names
+everything else. On a client where several connect tunnels share one adapter,
+the same field on the **Settings** tab names that shared adapter instead. Then
+**Apply**, then **Interfaces → Assignments → Add**, pick the name from the
+**Packet Insertion Gear** group, **Save**, **Apply**. The interface now has a
+rules tab of its own, the same one an OpenVPN client interface has, and rules
+there see the tunnel's traffic with the tunnel addresses as source and
+destination.
+
+What the name is not: an address. The tunnels keep the address in the GUI's
+*Tunnel address* field, and core refuses to put an IP configuration type on
+these devices - "Cannot assign an IP configuration type to a tunnel interface" -
+because pig owns that address and sets it itself. Assigning the interface
+changes nothing about it, and no rule is written until you write one.
+
+Two conditions on the field:
+
+* **The binary has to know it.** Renaming happens in the adapter code, and the
+  release does not have it yet: a `v0.2.3` box reads the configuration, drops
+  the unknown key without a word, and leaves the tunnel a `tun` device, so the
+  name you typed simply never appears in **Assignments**. It needs a build of
+  the branch named in [FREEBSD-STATUS.md](FREEBSD-STATUS.md), which is where the
+  kernel's own rules for these names are written down.
+* **One name, one interface.** The kernel refuses a name something already holds
+  and takes that tunnel down at startup, so the plugin drops a duplicated or
+  unusable name from the generated file and says so in `/var/log/pig.out` rather
+  than passing it on. A tunnel whose *Interface name* is empty stays a `tun`
+  device: working, unrulable, and renumbered whenever anything else opens a
+  tunnel first.
 
 ## 8. Verify
 
@@ -498,21 +549,22 @@ From a client: `ping` an address the far side carries, then confirm the route
 and the `tun` interface exist:
 
 ```sh
-ifconfig                        # tun0 with the tunnel address and MTU
+ifconfig                        # the tun, under its Interface name if you set one
 netstat -rn | grep <tunnel-net> # the connected route for your own tunnel network
 ```
 
-On FreeBSD expect the connected route **and nothing else**: the routing backend
-is not ported, so a network in the GUI's *Tunnel routes* that sits outside that
-tunnel's own address needs a **System → Routes** entry (see
-[FREEBSD-STATUS.md](FREEBSD-STATUS.md)). `netstat -rn` is where you check it: a
-binary built from [PR #25](https://github.com/riraccuia/pig/pull/25) logs `Failed
-to add tunnel route for <net>: route management not implemented for this
-platform`, while the `v0.2.3` download says
-`Routing <net> to <gw> via tun0` and never contradicts itself. If the connected
-route is there but ping still fails, check the interface flags and ARP with
-`ifconfig tun0` and `arp -n` — the same page explains why, and the fix for each
-case.
+On the `v0.2.3` binary expect the connected route **and nothing else**: its
+routing package has no FreeBSD backend, so a network in the GUI's *Tunnel routes*
+that sits outside that tunnel's own address needs a **System → Routes** entry
+(see [FREEBSD-STATUS.md](FREEBSD-STATUS.md)). `netstat -rn` is where you check
+it, and the log tells you which binary you are running: `v0.2.3` says
+`Routing <net> to <gw> via tun0` and never contradicts itself, a binary with
+[PR #25](https://github.com/riraccuia/pig/pull/25) in it follows that line with
+`Failed to add tunnel route for <net>: route management not implemented for this
+platform`, and a build of the branch the status page names installs the route and
+means both lines. If the connected route is there but ping still fails, check the
+interface flags and ARP with `ifconfig <the tunnel's interface>` and `arp -n` —
+the same page explains why, and the fix for each case.
 
 ## 9. Logs — do not add newsyslog
 

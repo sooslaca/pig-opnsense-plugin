@@ -2,9 +2,11 @@
 
 **The binary builds.** `make pig-freebsd` on any machine with a Go toolchain
 produces the `/usr/local/bin/pig` the plugin manages; nothing here needs a
-FreeBSD host. What the port does *not* yet do is install kernel routes, which
-matters for the route fields in the plugin's GUI. Everything below is measured
-on this machine (Linux, Go 1.27, x/sys v0.48.0), not inferred from docs.
+FreeBSD host. What the port did not do - install kernel routes, which matters for
+the route fields in the plugin's GUI - has a backend now, but only on the
+unreleased branch `feat/freebsd-route-and-more`, so the `v0.2.3` download still
+installs none. Everything below is measured on this machine (Linux, Go 1.27,
+x/sys v0.48.0), not inferred from docs.
 
 ```
 $ make pig-freebsd
@@ -64,24 +66,31 @@ section at the end.
 The adapter reads and writes 4-byte address-family-prefixed frames, which is
 what `TUNSIFHEAD` mode requires, and `Write()` accepts IPv4 and IPv6 only.
 
-## Two changes upstream, in no release yet
+## Three changes upstream, in no release yet
 
-Found by reading, not by hitting them, and neither needs a FreeBSD host to write.
-Both were submitted upstream, and **neither is in this checkout**: both files are
-clean here, `applyRoute` still returns `nil` (`pkg/route/route_others.go:40-42`)
-and the `TUNSIFMODE` call still asks for broadcast (`config_freebsd.go:167`). So a
-`make pig-freebsd` run on this tree reproduces the release behaviour, gaps
-included - building does not get either change for you:
+Found by reading, not by hitting them, and none needs a FreeBSD host to write.
+Two are in the branch `feat/freebsd-route-and-more`, which was cut at `af346b1` -
+the commit `v0.2.3` is tagged at - so the branch *is* the release plus three
+commits, and the next release will be that content unless more lands first. **None
+of it is in this checkout**, which sits behind the release: `applyRoute` still
+returns `nil` (`pkg/route/route_others.go:40-42`) and the `TUNSIFMODE` call still
+asks for broadcast (`config_freebsd.go:167`). A `make pig-freebsd` run on this
+tree therefore reproduces the release behaviour, gaps included - building does not
+get any of the three for you:
 
 | Change | Where it stands |
 | --- | --- |
-| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | open as [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Gap 1 shows what that changes and what it does not |
-| `pkg/adapter/config_freebsd.go:167`: `IFF_NOARP` added to the `TUNSIFMODE` request | submitted in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - so nothing open carries it: #25 touches `route_others.go` only. Gap 2 |
+| `pkg/route`: a routing-socket backend for FreeBSD | `2878b19` on the branch. `pkg/route/route_bsd.go` holds the socket (`AF_ROUTE`, `SOCK_RAW`), the `RTM_ADD`/`RTM_DELETE` message builder and the watch, with `route_bsd_darwin.go` and `route_bsd_freebsd.go` for what differs; `route_others.go` keeps the stub for the rest. This is the fix the `b844dfb` message promised ("currently lacking support for OS routing which will come in as another PR soon"). Gap 1 is closed by it - see the note there for what the plugin then has to change |
+| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Merged into that branch as `fe08054`, and on the branch it only ever speaks for the platforms the new backend does not cover. Gap 1 shows what that changes and what it does not |
+| `pkg/adapter/config_freebsd.go`: `IFF_NOARP` added to the `TUNSIFMODE` request | still nowhere. It came in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - and the branch above does not carry it either. Gap 2 |
 
-The routing-socket port that `b844dfb`'s own message promises ("currently lacking
-support for OS routing which will come in as another PR soon") is the real fix for
-the first one; this just stops the log from describing a route as installed until
-that lands.
+The branch also renames the tun to a name from the configuration (`6ee4049`, TOML
+key `adapter_name`), which is what the plugin's Interface name field is for; the
+kernel rules that field is written against are in the naming section below. The
+branch cross-builds clean here - `CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build
+./cmd/pig` and `go vet` on `pkg/route` and `pkg/adapter`, both quiet - which is as
+far as a Linux machine can take it: `AF_ROUTE` message formats are only proven on
+a box.
 
 ## Gap 1 - pig does not install kernel routes on FreeBSD (certain, from the code)
 
@@ -125,12 +134,21 @@ attached to the ICE signalling dialer
 air-gapped configuration this plugin writes emits no `[tunnels.ice]`, so that
 path is never taken.
 
-**So: a hub and a client whose tunnel networks are the ones in the GUI carry
-traffic; a topology that needs a route outside them does not.** The fix is to
-port the routing-socket manager - the darwin backend is the base, and
-`golang.org/x/sys/unix` has `AF_ROUTE`, `RTM_ADD` and `RTM_DELETE` for
-FreeBSD. Until then, OPNsense can do it instead: **System → Routes** entries
-survive reboots and config sync, and `netstat -rn` shows them.
+**So, on `v0.2.3`: a hub and a client whose tunnel networks are the ones in the
+GUI carry traffic; a topology that needs a route outside them does not.** The fix
+was to port the routing-socket manager - the darwin backend as the base, with
+`AF_ROUTE`, `RTM_ADD` and `RTM_DELETE` from `golang.org/x/sys/unix` - and
+`2878b19` on the branch is that port, so once it is released the table above
+describes the release only. Until then, OPNsense can do it instead: **System →
+Routes** entries survive reboots and config sync, and `netstat -rn` shows them.
+
+The plugin takes the same view, and it is one line to undo when the release
+lands: `PIG_INSTALLS_ROUTES = platform.system() != "FreeBSD"`
+(`generate_config.py`) is what makes a FreeBSD box warn about every route field
+in the GUI, and `warn_routes_pig_cannot_install()` is the warning it prints.
+Flipping it against a binary built from the branch would hide the warning from a
+`v0.2.3` box, so it goes with the version check the Interface name help text
+already asks the operator to make by eye.
 
 ## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (a closed PR fixes it, verify on the box)
 
@@ -181,11 +199,76 @@ without touching pig is a /32 tunnel address per end plus a **System → Routes*
 entry per far network, which turns this into Gap 1, where the remedy is already
 known.
 
+## Naming the tun: what the kernel allows
+
+The plugin offers an Interface name per tunnel - `adapter_name` in the generated
+TOML, `renameTUN()` in `pkg/adapter/config_freebsd.go` on the branch - so that a
+tunnel can be given a name OPNsense will list for firewall rules, which is
+INSTALL.md step 7. The kernel's rules are what that field is written against, and
+they are looser than `ifconfig(8)` makes them sound. From `sys/net/if.c`
+(`freebsd-src` at `main`, fetched here rather than recalled):
+
+```c
+case SIOCSIFNAME:
+        error = priv_check(td, PRIV_NET_SETIFNAME);
+        ...
+        error = copyinstr(ifr_data_get_ptr(ifr), new_name, IFNAMSIZ, NULL);
+        ...
+        error = if_rename(ifp, new_name);
+```
+
+Two consequences. The new name arrives through `ifr_data` **as a pointer**, not
+through `ifr_ifru.ifr_newname`, which is the slot a `SIOCSIFNAME` on Linux reads:
+the branch is right to fill an `ifreq` whose union holds
+`uintptr(unsafe.Pointer(&newnp[0]))`, and a port that copied Linux's
+`ifr_newname` would hand the kernel a name where it expects an address.
+`copyinstr` also means the name must be NUL-terminated within `IFNAMSIZ`, which is
+what the branch's `len(newName) >= unix.IFNAMSIZ` guard is for.
+
+`if_rename()` then takes anything non-empty:
+
+```c
+        if (new_name[0] == '\0')
+                return (EINVAL);
+        if (strcmp(new_name, ifp->if_xname) == 0)
+                return (0);
+        if (ifunit(new_name) != NULL)
+                return (EEXIST);
+```
+
+No driver-name prefix is required and no trailing unit number, so `tun0` renames
+to `pighub`, not only to `pighub0`. The renaming-with-alias behaviour the man page
+describes - a `defvar` so that `lan1` finds `em1` - is `ifconfig(8)` userland, and
+nothing here goes through it. What does bind a name is `ifunit()`: one name, one
+interface, so the second tunnel to ask for a name gets `EEXIST`, and a name a real
+interface already holds takes that tunnel down at startup. Which is why
+`generate_config.py` refuses a duplicate before writing the file and why
+`pig_devices()` re-checks the same shape before offering a device to core - and
+why the kernel being lenient is not the end of it: a name with a space or a slash
+is accepted here and then behaves badly in every userland tool that splits a name
+from its unit, so the model masks the field to one letter then letters and digits,
+at most 15 characters.
+
+Two things the branch leaves on the table, worth a note on the pull request that
+carries it:
+
+* `renameTUN()` announces itself with `fmt.Printf("renameTUN: netfd=%d, oldName=%s,
+  newName=%s\n", ...)`, so a start writes to stdout - into `/var/log/pig.out`,
+  beside the rc script's own output - rather than through the logger the rest of
+  the package uses. It is the only `Printf` in `pkg/adapter`.
+* Length is the only validation, and `unix.ByteSliceFromString(config.Name)` on
+  Linux discards its error, so a name carrying an embedded NUL truncates silently
+  there. The GUI cannot produce either case; a hand-edited `/usr/local/etc/pig/pig.toml`
+  can.
+
 ## What is proven without a FreeBSD box
 
 | Claim | Evidence |
 | --- | --- |
 | The generated configuration is what pig accepts | `PIG=/path/to/pig tests/run_tests.sh` feeds fixtures through the generator and then through `pig -config <file> -to-cfg json`, hub and client both, against the current tree |
+| ... and what the release accepts | the same harness against a build of the `v0.2.3` tag: exit 0, and `adapter_name` is *absent* from its `-to-cfg json` echo. A key the adapter table does not know is dropped without a word - `AdapterConfig.UnmarshalTOML` (`pkg/config/marshal.go:55`) reads `adapter_type` and `adapter_config` only, and nothing in the tree consults `Undecoded()` - so a `v0.2.3` box keeps the `tun` naming and says nothing about it. The nested `[adapter.adapter_config]` shape is the one it does read, which is why the generator writes it nested |
+| ... and what the branch accepts | the same harness against a branch build, whose echo carries `"adapter_name": "pighub"` next to the address and the MTU |
+| A name the kernel would refuse never reaches it | `tests/run_tests.sh` renders a database whose tunnels claim a duplicate name and a name with a dash, and asserts each is dropped from the TOML with a warning on stderr; `tests/pig_devices_test.php` asserts `pig_devices()` offers only the names that survived |
 | It runs | hub `listen` + client `connect` over `tun` (10.66.0.1/24 ↔ 10.66.0.2/24), 3/3 pings in a network namespace with no default route |
 | It is air-gapped | the harness greps the output for `stun|mqtt|broker|nextcloud|hivemq|oidc|oauth|jwt|auth` outside comments and fails on a hit |
 | The plugin tree passes the upstream style rules | `tests/lint_plugin.py`, an offline stand-in for `make lint`: 0 errors, and the 4 warnings it does print are all "set OPNSENSE_CORE" notes about view partials it cannot resolve without a core checkout |

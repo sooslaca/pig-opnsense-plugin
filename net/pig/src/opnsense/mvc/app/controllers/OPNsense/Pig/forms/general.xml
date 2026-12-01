@@ -23,4 +23,10 @@
         <type>text</type>
         <help>Comma separated list of addresses assigned to the tunnel adapter, for example 10.66.0.1/24. Used by every tunnel that does not set its own address. A listen tunnel and the connect tunnel that joins it must use different addresses on the same subnet.</help>
     </field>
+    <field>
+        <id>pig.adapter_name</id>
+        <label>Interface name</label>
+        <type>text</type>
+        <help>Name of the interface the shared adapter creates, for example pig0. Empty keeps the kernel default, tun0, tun1 and so on, and those numbers move when something else opens a tunnel first. A name you choose stays put, and because OPNsense hides devices named tun*, only a renamed device shows up under Interfaces -> Assignments where a firewall rule can be written for it. Needs a pig release with the adapter_name option; older builds ignore this field. A tunnel that sets its own name gets an interface of its own and does not use this one.</help>
+    </field>
 </form>

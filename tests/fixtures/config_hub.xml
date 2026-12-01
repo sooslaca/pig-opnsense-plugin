@@ -20,6 +20,7 @@
           <client_ca>@CERTDIR@/ca.pem</client_ca>
           <tunnel_address>10.66.0.1/24</tunnel_address>
           <mtu/>
+          <adapter_name>pighub</adapter_name>
           <insecure>0</insecure>
         </item>
       </tunnel>
