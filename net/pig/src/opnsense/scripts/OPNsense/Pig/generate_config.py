@@ -35,13 +35,22 @@ DEFAULT_CONFIG_DB = "/conf/config.xml"
 DEFAULT_OUTPUT = "/usr/local/etc/pig/pig.toml"
 
 VALID_DIRECTIONS = ("listen", "connect")
-VALID_PROTOS = ("tls", "ws", "quic", "dtls")
+# Same order as Pig.xml's OptionValues: this tuple is quoted to the operator in the
+# unsupported-proto warning below, so it should read like the dropdown they used.
+VALID_PROTOS = ("ws", "tls", "quic", "dtls")
 VALID_ROUTE_TYPES = ("tunnel", "bypass", "static")
 VALID_LOG_LEVELS = ("error", "warn", "info", "debug", "trace")
 
 DEFAULT_LOG_LEVEL = "info"
 DEFAULT_MTU = 1420
 DEFAULT_RECONNECT_INTERVAL = 5
+# ws is what pig itself picks for a tunnel that leaves proto unset (pkg/config/
+# initialize.go: DefaultICEProtocol = TransportWS), and it is not the plaintext
+# option: pig builds a TLS config for ws exactly as it does for tls
+# (pkg/controller/listen.go, dial.go). Defaulting to it here means a tunnel with no
+# proto stored - a config.xml from an older plugin, say - gets the same transport a
+# new one does, rather than whatever this script happened to prefer.
+DEFAULT_PROTO = "ws"
 
 # pig owns this file: it opens it once and rotates it itself when it reaches
 # LOG_ROTATE_SIZE, so newsyslog must stay away from it (see INSTALL.md).
@@ -294,7 +303,7 @@ def read_tunnels(pig):
             continue
         name = text(row, "name")
         direction = text(row, "direction", "connect")
-        proto = text(row, "proto", "tls")
+        proto = text(row, "proto", DEFAULT_PROTO)
 
         if name == "":
             warn("skipping a tunnel without a name")
@@ -303,9 +312,9 @@ def read_tunnels(pig):
             warn("tunnel '%s': invalid direction '%s', using 'connect'" % (name, direction))
             direction = "connect"
         if proto not in VALID_PROTOS:
-            warn("tunnel '%s': unsupported proto '%s', using 'tls'. Air-gapped pig supports: %s"
-                 % (name, proto, ", ".join(VALID_PROTOS)))
-            proto = "tls"
+            warn("tunnel '%s': unsupported proto '%s', using '%s'. Air-gapped pig supports: %s"
+                 % (name, proto, DEFAULT_PROTO, ", ".join(VALID_PROTOS)))
+            proto = DEFAULT_PROTO
 
         spec = {
             "name": name,

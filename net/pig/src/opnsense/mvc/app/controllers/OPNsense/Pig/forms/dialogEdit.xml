@@ -33,7 +33,7 @@
         <id>tunnel.proto</id>
         <label>Transport</label>
         <type>dropdown</type>
-        <help>Transport carrying the tunnel. Both ends must use the same one. TLS over TCP traverses most networks and is the recommended choice; QUIC and DTLS run over UDP, WebSocket travels well through proxies.</help>
+        <help>Transport carrying the tunnel. Both ends must use the same one. WebSocket is the default and pig wraps it in TLS exactly as it wraps the TLS option, so it passes through proxies without giving up encryption; TLS over TCP traverses most networks, and QUIC and DTLS run over UDP.</help>
         <grid_view>
             <sequence>30</sequence>
         </grid_view>

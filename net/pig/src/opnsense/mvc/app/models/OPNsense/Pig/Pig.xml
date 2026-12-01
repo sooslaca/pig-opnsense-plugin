@@ -48,11 +48,11 @@
                 </OptionValues>
             </direction>
             <proto type="OptionField">
-                <Default>tls</Default>
+                <Default>ws</Default>
                 <Required>Y</Required>
                 <OptionValues>
-                    <tls>TLS</tls>
                     <ws>WebSocket (ws)</ws>
+                    <tls>TLS over TCP (tls)</tls>
                     <quic>QUIC</quic>
                     <dtls>DTLS</dtls>
                 </OptionValues>
