@@ -125,17 +125,51 @@ function pig_devices()
      */
     $usable = '/^[A-Za-z][A-Za-z0-9]{0,14}$/';
     $model = new \OPNsense\Pig\Pig();
-    $connect = false;
+
+    /*
+     * The shared adapter claims its name before any tunnel does, as
+     * generate_config.py does, so that a tunnel which repeats that name is the
+     * one left unnamed. That is not a detail here: a tunnel left unnamed has no
+     * adapter of its own, and is therefore the tunnel the shared device is for.
+     */
+    $shared = trim((string)$model->adapter_name);
+    $shared_usable = $shared !== '' && preg_match($usable, $shared);
+
+    /*
+     * Whether any connect tunnel is left without an adapter of its own, which is
+     * what decides if the shared device exists at all: a tunnel that sets a
+     * tunnel address, an MTU or an interface name brings its own adapter, and
+     * pig builds no shared one when no tunnel is left without (needsSharedAdapter
+     * in pkg/controller/client.go). Naming every connect tunnel - the usual way
+     * to get a rule per tunnel - is enough on its own to leave the shared device
+     * uncreated, which is why offering it on the mere presence of a connect
+     * tunnel would offer a device that never appears.
+     */
+    $shared_used = false;
 
     foreach ($model->tunnel->iterateItems() as $node) {
         if ((string)$node->enabled !== '1') {
             continue;
         }
-        if ((string)$node->direction === 'connect') {
-            $connect = true;
-        }
+
+        /*
+         * The name this tunnel will actually get, by the same rules the
+         * generator applies: a name the kernel would refuse, and a name already
+         * claimed, both leave the tunnel unnamed.
+         */
         $device = trim((string)$node->adapter_name);
-        if ($device === '' || !preg_match($usable, $device) || isset($names[$device])) {
+        if ($device !== '' && (!preg_match($usable, $device) || isset($names[$device])
+            || ($shared_usable && $device === $shared))) {
+            $device = '';
+        }
+
+        if ((string)$node->direction === 'connect') {
+            $own = $device !== '' || trim((string)$node->tunnel_address) !== ''
+                || trim((string)$node->mtu) !== '';
+            $shared_used = $shared_used || !$own;
+        }
+
+        if ($device === '') {
             continue;
         }
         $description = (string)$node->description;
@@ -146,14 +180,7 @@ function pig_devices()
         ];
     }
 
-    /*
-     * The shared adapter, which connect tunnels without an Interface name of
-     * their own use. Like generate_config.py, it is only offered when a connect
-     * tunnel exists to take it: a listen tunnel always carries its own adapter,
-     * so a hub would otherwise be offered a device that is never created.
-     */
-    $shared = trim((string)$model->adapter_name);
-    if ($connect && $shared !== '' && preg_match($usable, $shared) && !isset($names[$shared])) {
+    if ($shared_usable && $shared_used && !isset($names[$shared])) {
         $names[$shared] = [
             'descr' => sprintf('%s (pig shared adapter)', $shared),
             'ifdescr' => '',

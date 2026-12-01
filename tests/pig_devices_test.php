@@ -29,6 +29,8 @@ namespace OPNsense\Pig {
         public $direction;
         public $adapter_name;
         public $description;
+        public $tunnel_address;
+        public $mtu;
 
         public function __construct($fields)
         {
@@ -37,6 +39,8 @@ namespace OPNsense\Pig {
             $this->direction = $fields['direction'] ?? 'connect';
             $this->adapter_name = $fields['adapter_name'] ?? '';
             $this->description = $fields['description'] ?? '';
+            $this->tunnel_address = $fields['tunnel_address'] ?? '';
+            $this->mtu = $fields['mtu'] ?? '';
         }
     }
 
@@ -181,18 +185,42 @@ namespace {
 
     // ---- the shared adapter ----------------------------------------------
 
-    fixture([['name' => 'dial', 'direction' => 'connect', 'adapter_name' => 'pig0']], '1', 'pigshare');
-    check(offered() === ['pig0', 'pigshare'], 'a connect tunnel lets the shared adapter be offered too');
+    fixture([['name' => 'dial', 'direction' => 'connect']], '1', 'pigshare');
+    check(offered() === ['pigshare'], 'the shared adapter alone is offered when a connect tunnel takes it');
 
     fixture([['name' => 'hub', 'direction' => 'listen', 'adapter_name' => 'pighub']], '1', 'pigshare');
     check(offered() === ['pighub'],
         'a listen tunnel always carries its own adapter, so the shared name is not offered for it');
 
-    fixture([['name' => 'dial', 'direction' => 'connect']], '1', 'pigshare');
-    check(offered() === ['pigshare'], 'the shared adapter alone is offered when a connect tunnel takes it');
+    /*
+     * The shared adapter exists only while some connect tunnel still needs one,
+     * and these are the three fields that give a tunnel an adapter of its own.
+     * Offering the shared name past this point would offer a device pig never
+     * creates, which the operator could assign and then find no traffic on.
+     */
+    foreach ([
+        'adapter_name' => 'pig0',
+        'tunnel_address' => '10.66.0.2/24',
+        'mtu' => '1420',
+    ] as $field => $value) {
+        fixture([['name' => 'dial', 'direction' => 'connect', $field => $value]], '1', 'pigshare');
+        check(offered() === ($field === 'adapter_name' ? ['pig0'] : []),
+            "'$field' alone gives a connect tunnel an adapter of its own, so no shared adapter is made");
+    }
+
+    fixture([
+        ['name' => 'named', 'direction' => 'connect', 'adapter_name' => 'pig0'],
+        ['name' => 'shared', 'direction' => 'connect'],
+    ], '1', 'pigshare');
+    check(offered() === ['pig0', 'pigshare'],
+        'one tunnel taking the shared adapter is enough for it to exist beside a named one');
 
     fixture([['name' => 'dial', 'direction' => 'connect', 'adapter_name' => 'pigshare']], '1', 'pigshare');
     check(offered() === ['pigshare'], 'a tunnel claiming the shared name does not list it twice');
+
+    fixture([['name' => 'dial', 'direction' => 'connect', 'adapter_name' => 'has-dash']], '1', 'pigshare');
+    check(offered() === ['pigshare'],
+        'a tunnel whose name the kernel would refuse is left unnamed, which leaves it needing the shared adapter');
 
     // ---- names this plugin will not promise ------------------------------
 

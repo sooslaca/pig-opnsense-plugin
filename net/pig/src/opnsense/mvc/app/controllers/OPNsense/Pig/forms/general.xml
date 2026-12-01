@@ -25,8 +25,8 @@
     </field>
     <field>
         <id>pig.adapter_name</id>
-        <label>Interface name</label>
+        <label>Shared interface name</label>
         <type>text</type>
-        <help>Name of the interface the shared adapter creates, for example pig0. Empty keeps the kernel default, tun0, tun1 and so on, and those numbers move when something else opens a tunnel first. A name you choose stays put, and because OPNsense hides devices named tun*, only a renamed device shows up under Interfaces -> Assignments where a firewall rule can be written for it. A tunnel that sets its own name gets an interface of its own and does not use this one.</help>
+        <help>Name of the interface the shared adapter creates, for example pig0. Empty keeps the kernel default, tun0, tun1 and so on, and those numbers move when something else opens a tunnel first. A name you choose stays put, and because OPNsense hides devices named tun*, only a renamed device shows up under Interfaces -> Assignments where a firewall rule can be written for it. This device belongs to the connect tunnels that set no tunnel address, MTU or interface name of their own; a listen tunnel always has an interface of its own, and a connect tunnel that sets any of those three gets one too. Name every tunnel and there is no shared interface left for this to apply to, which the generator then reports.</help>
     </field>
 </form>

@@ -357,6 +357,22 @@ def read_tunnels(pig):
 # TOML rendering
 # --------------------------------------------------------------------------
 
+def has_own_adapter(spec):
+    """True when a connect tunnel gets an adapter of its own instead of taking
+    the shared one.
+
+    These are the three fields that decide it, and they are the whole rule: an
+    adapter exists to carry an address, an MTU and a device name, so a tunnel
+    that sets any of the three needs one of its own, and pig gives it one. What
+    is left over is the shared adapter, which pig creates only when at least one
+    connect tunnel is still without one (needsSharedAdapter(),
+    pkg/controller/client.go); with none left over the top-level [adapter] table
+    is never read. Naming every connect tunnel - the usual way to get a firewall
+    rule per tunnel - therefore leaves a box with no shared adapter at all.
+    """
+    return bool(spec["tunnel_address"] or spec["mtu"] or spec["adapter_name"])
+
+
 def render(pig):
     """Return (toml_text, number of tunnels, enabled flag)."""
     enabled = text(pig, "enabled", text(pig, "enable", "0")) == "1"
@@ -384,9 +400,10 @@ def render(pig):
         "",
     ]
 
-    # The top-level adapter is the shared adapter used by connect tunnels.
-    # Emitting it only when a connect tunnel exists keeps listen-only setups
-    # from getting an unused adapter (a listen tunnel always carries its own).
+    # The top-level adapter is the shared adapter used by connect tunnels. It is
+    # emitted only when a connect tunnel will actually take it: a listen tunnel
+    # always carries its own, and a connect tunnel that sets an address, an MTU
+    # or a name of its own does too.
     connect_tunnels = [spec for spec in tunnels if spec["direction"] == "connect"]
 
     # Names are handed out here rather than where they are read, so that the
@@ -395,15 +412,13 @@ def render(pig):
     # kernel default, which is what a build without the adapter_name option does
     # for every adapter, so the warning is the whole difference.
     claimed = set()
-    if connect_tunnels:
+    shared_name = ""
+    if connect_tunnels and global_name != "":
         shared_name = device_name(global_name, "adapter_name", claimed)
     elif global_name != "":
-        shared_name = ""
         warn("adapter_name '%s' was ignored: only connect tunnels share an adapter, "
              "and no enabled connect tunnel was found, so no adapter could carry it"
              % global_name)
-    else:
-        shared_name = ""
 
     for spec in tunnels:
         spec["adapter_name"] = device_name(spec["adapter_name"],
@@ -415,7 +430,19 @@ def render(pig):
                  "at every start instead of the default one; set a tunnel address to keep "
                  "the address predictable" % spec["name"])
 
-    if connect_tunnels:
+    # Decided here, after the names are settled, because a name dropped for being
+    # unusable leaves that tunnel without an adapter of its own, which makes it a
+    # user of the shared one. When no tunnel is left wanting one, pig builds no
+    # shared adapter, so writing the table would promise an interface - the one
+    # thing in it an operator can see from the GUI - that never appears.
+    shared_users = [spec for spec in connect_tunnels if not has_own_adapter(spec)]
+    if connect_tunnels and not shared_users and (global_name or global_address):
+        warn("the shared adapter defaults in the general settings (interface name, tunnel "
+             "address, MTU) were ignored: every enabled connect tunnel sets a tunnel address, "
+             "an MTU or an interface name of its own, which gives it an adapter of its own, so "
+             "no shared adapter is left for them to apply to")
+
+    if shared_users:
         lines.append("[adapter]")
         lines.append("adapter_type = %s" % toml_string("tun"))
         lines.append("")
@@ -477,11 +504,12 @@ def render(pig):
             lines.append("port = %d" % spec["connect_port"])
             lines.append("")
             # An address, an MTU or a device name of its own means an adapter of
-            # its own, which overrides the shared [adapter] above. A device name
+            # its own, in place of the shared [adapter] - which is why naming
+            # every connect tunnel leaves no shared adapter to name. A device name
             # is what makes the difference visible: the adapter is the tun device,
             # so naming it is what gives the tunnel an interface that survives a
             # restart and that OPNsense will list for a firewall rule.
-            if spec["tunnel_address"] or spec["mtu"] or spec["adapter_name"]:
+            if has_own_adapter(spec):
                 lines.append("[tunnels.adapter]")
                 lines.append("adapter_type = %s" % toml_string("tun"))
                 lines.append("")

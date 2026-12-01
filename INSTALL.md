@@ -550,8 +550,11 @@ rule written for a
 **Services → Packet Insertion Gear → Tunnels → the tunnel → Interface name.**
 One name per tunnel: a letter, then letters and digits, at most 15 characters,
 unique across tunnels - `pighub`, or `pig0` if you like the way OPNsense names
-everything else. On a client where several connect tunnels share one adapter,
-the same field on the **Settings** tab names that shared adapter instead. Then
+everything else. The **Settings** tab has the same field, *Shared interface name*,
+for the one adapter the connect tunnels that set no tunnel address, MTU or name of
+their own share; name
+every connect tunnel and there is no shared adapter left to name, which the
+generator reports instead of letting the field look broken. Then
 **Apply**, then **Interfaces → Assignments → Add**, pick the name from the
 **Packet Insertion Gear** group, **Save**, **Apply**. The interface now has a
 rules tab of its own, the same one an OpenVPN client interface has, and rules

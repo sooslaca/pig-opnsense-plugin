@@ -173,6 +173,78 @@ fi
 printf 'ok   unusable and duplicate interface names are refused with a warning\n'
 
 # --------------------------------------------------------------------------
+# the shared adapter: pig builds the top-level adapter only for connect tunnels
+# that do not bring one of their own, and a tunnel brings one as soon as it sets
+# an address, an MTU or an interface name. Name every connect tunnel and there is
+# no shared adapter left, so the interface name in the general settings has
+# nothing to apply to - which is said out loud here, because a GUI setting that
+# silently does nothing reads as a broken plugin.
+# --------------------------------------------------------------------------
+cat >"$WORK/shared.xml" <<'EOF'
+<?xml version="1.0"?>
+<opnsense><OPNsense><Pig version="1.0.0">
+  <enabled>1</enabled>
+  <adapter_name>pigshare</adapter_name>
+  <tunnel>
+    <item uuid="a"><enabled>1</enabled><name>one</name><direction>connect</direction>
+      <connect_address>127.0.0.1</connect_address><connect_port>4444</connect_port>
+      <adapter_name>pig0</adapter_name></item>
+    <item uuid="b"><enabled>1</enabled><name>two</name><direction>connect</direction>
+      <connect_address>127.0.0.1</connect_address><connect_port>4445</connect_port>
+      <adapter_name>pig1</adapter_name></item>
+  </tunnel>
+</Pig></OPNsense></opnsense>
+EOF
+shared_err="$WORK/shared.err"
+shared_out="$WORK/shared.toml"
+"$PY" -I "$GEN" -c "$WORK/shared.xml" -o "$shared_out" >/dev/null 2>"$shared_err" \
+    || fail "a config with no shared adapter must still render"
+
+if ! grep -q 'no shared adapter is left' "$shared_err"; then
+    printf 'FAIL: no warning about the unused general settings:\n' >&2
+    cat "$shared_err" >&2
+    exit 1
+fi
+if grep -q '^\[adapter\]' "$shared_out"; then
+    printf 'FAIL: a shared adapter was written that pig will never create:\n' >&2
+    cat "$shared_out" >&2
+    exit 1
+fi
+if grep -q 'pigshare' "$shared_out"; then
+    fail "the shared interface name reached a configuration with no shared adapter"
+fi
+if [ "$(grep -c 'adapter_name = ' "$shared_out")" != "2" ]; then
+    printf 'FAIL: both named tunnels must keep their own adapter:\n' >&2
+    cat "$shared_out" >&2
+    exit 1
+fi
+printf 'ok   a shared adapter nothing uses is not written, and the reason is reported\n'
+
+# one connect tunnel left unnamed still takes the shared adapter, name and all:
+# the tests/expected/client.toml fixture covers the same thing byte for byte.
+cat >"$WORK/shared_used.xml" <<'EOF'
+<?xml version="1.0"?>
+<opnsense><OPNsense><Pig version="1.0.0">
+  <enabled>1</enabled>
+  <adapter_name>pigshare</adapter_name>
+  <tunnel>
+    <item uuid="a"><enabled>1</enabled><name>one</name><direction>connect</direction>
+      <connect_address>127.0.0.1</connect_address><connect_port>4444</connect_port>
+      <adapter_name>pig0</adapter_name></item>
+    <item uuid="b"><enabled>1</enabled><name>two</name><direction>connect</direction>
+      <connect_address>127.0.0.1</connect_address><connect_port>4445</connect_port></item>
+  </tunnel>
+</Pig></OPNsense></opnsense>
+EOF
+used_out="$WORK/shared_used.toml"
+"$PY" -I "$GEN" -c "$WORK/shared_used.xml" -o "$used_out" >/dev/null 2>&1 \
+    || fail "a config that uses the shared adapter must render"
+grep -q '^\[adapter\]' "$used_out" || fail "the shared adapter must be written when a tunnel takes it"
+grep -q 'adapter_name = "pigshare"' "$used_out" \
+    || fail "the shared interface name must reach the shared adapter"
+printf 'ok   a tunnel left unnamed still takes the shared adapter, name and all\n'
+
+# --------------------------------------------------------------------------
 # the core contract: pig_devices() is what puts a tunnel on OPNsense's
 # interface assignment list, and its return shape is defined by core
 # (plugins_devices()). Needs php, which the plugins tree also needs for its own
