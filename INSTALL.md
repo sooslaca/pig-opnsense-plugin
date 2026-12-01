@@ -1,9 +1,12 @@
 # Installing os-pig on a production OPNsense box
 
-**Read [FREEBSD-STATUS.md](FREEBSD-STATUS.md) first.** The binary is a download
-now - release `v0.2.3` carries `pig-freebsd-amd64.zip` - but pig's FreeBSD build
-has no routing backend, so if your tunnels carry networks beyond their own
-tunnel address, step 8 is where you will want to be looking.
+**Read [FREEBSD-STATUS.md](FREEBSD-STATUS.md) first.** This plugin needs **pig
+0.2.4**, the current release, which carries the FreeBSD routing backend and the tun
+renaming that step 7 runs on. An older binary has neither and does not complain
+about either: `v0.2.3` installs no routes outside a tunnel's own network and drops
+an interface name without a word, so a box running it looks configured and is not.
+`pig -version` is the only thing that separates the two, so run it after installing
+- step 2.
 
 You need the package on the box, and the binary too unless the package was built
 with `--pig-binary`, which carries it (step 3). Nothing below needs a repository on
@@ -34,35 +37,43 @@ repository. See step 2.
 Skip this step when the package carries the binary, because the package puts it
 there and step 4 has nothing else to place. Otherwise the target is
 `/usr/local/bin/pig`, mode `0755`. The release carries it, so this is a download
-and no toolchain is involved:
+and no toolchain is involved. Measured end to end on the asset this block names:
 
 ```sh
-curl -LO https://github.com/riraccuia/pig/releases/download/v0.2.3/pig-freebsd-amd64.zip
-sha256 pig-freebsd-amd64.zip          # FreeBSD's own tool; the digest is published with the asset
+curl -LO https://github.com/riraccuia/pig/releases/download/v0.2.4/pig-freebsd-amd64.zip
+sha256 pig-freebsd-amd64.zip          # FreeBSD's own tool; the number to expect is below
 unzip pig-freebsd-amd64.zip           # one file: pig-freebsd-amd64
 install -m 0755 -o root -g wheel pig-freebsd-amd64 /usr/local/bin/pig
-pig -version                          # v0.2.3
+pig -version                          # v0.2.4
 ```
 
-Checked here: the zip holds a single file - 15,847,594 bytes, an ELF for FreeBSD,
-statically linked and stripped - so nothing on the box has to match libc or a
-kernel version. The release stamps its own version into the binary, so
-`pig -version` is also how you tell a release binary from one you built yourself.
+Checked here: the zip is 6,293,420 bytes, sha256
+`431a4eaf37876b528ed63ecfd4c54d70f8ff6308c8960386fe6d92558c6a597f`, and holds a
+single file of 15,909,034 bytes, sha256
+`01aae832cf26c3dfc338aabc63c8b525084521681034abc6d1cd372346b77341` - an ELF for
+FreeBSD, statically linked and stripped, so nothing on the box has to match libc or
+a kernel version.
 
-Build it when there is no uplink to fetch from, or when you want a binary you can
-point at a branch. One thing not to expect from it: a build of *this* checkout
-behaves like the release, because the two FreeBSD fixes discussed in
-[FREEBSD-STATUS.md](FREEBSD-STATUS.md) - the route stub reporting its own failure,
-and `IFF_NOARP` on the tun - are upstream in pull requests, not in this tree and
-not in any release. The tree is pure Go, so any machine with
-a Go toolchain cross-compiles it and no FreeBSD host is involved:
+**Those two digests are ours, not the release's.** The release carries no checksum
+file and its notes name none, so nothing you download can be compared with anything
+published upstream; write the number down when you download it. The check that
+actually matters for this plugin is `pig -version`, because the release stamps its
+tag into the binary: `v0.2.4` means the binary can name an interface and install
+routes, and anything older means it cannot, silently, from a configuration that
+looks correct.
+
+Build it when there is no uplink to fetch from. `v0.2.4` is on `main`, so a plain
+clone is the release's content, and the tree is pure Go, so any machine with a Go
+toolchain cross-compiles it and no FreeBSD host is involved:
 
 ```sh
-make pig-freebsd            # bin/pig-freebsd-amd64, statically linked
+git clone https://github.com/riraccuia/pig pig
+cd pig && make pig-freebsd  # bin/pig-freebsd-amd64, statically linked
 ```
 
 A binary from `make` answers `pig -version` with `v0.0.0-localdev` because that
-target stamps no version - the build-it-yourself answer, not a fault.
+target stamps no version - the build-it-yourself answer, not a fault, but it does
+mean `git describe --tags` is the only thing that version is written down in.
 `scripts/build-pig-freebsd.sh` does the same build and prints what the port does
 not do at runtime.
 
@@ -419,8 +430,8 @@ builds apart:
 ```sh
 configctl pig restart
 pkg which /usr/local/bin/pig    # "... was installed by package os-pig-1.0"
-pig -version                    # v0.2.3 from the packaged copy
-ls -l /usr/local/bin/pig          # 15,847,594 B from the release; absent for the plain package
+pig -version                    # the version of whatever the package carries
+ls -l /usr/local/bin/pig          # 15,909,034 B from the 0.2.4 release; absent for the plain package
 ```
 
 A binary placed by hand in step 2 belongs to no package, which is the other answer
@@ -495,10 +506,12 @@ pig names a tun device `tun0`, `tun1`, …, and core will not let you assign one
 Its list of assignable devices is the hardware it finds minus every device whose
 leading letters name a virtual type, and `tun` is on that list
 (`interfaces_virtual_patterns()` in `interfaces.lib.inc`), so a `tun` device is
-invisible however tidy your configuration is. OpenVPN's `ovpnc1` and WireGuard's
-`wg0` are visible because those plugins hand their devices to core by name; so
-does this one, for every tunnel you name. The number is another reason to name
-them: it is whatever the kernel had free at startup, so a rule written for a
+invisible however tidy your configuration is. `ovpnc`, `ovpns`, `tap` and `wg` are
+on that same list, so the OpenVPN and WireGuard interfaces you can write rules for
+are visible for one reason only: those plugins hand their devices to core by name,
+through a hook. So does this one now, for every tunnel you name. The number is a
+second reason to name them: it is whatever the kernel had free at startup, so a
+rule written for a
 `tun0` can find itself attached to a different tunnel the next reboot.
 
 **Services → Packet Insertion Gear → Tunnels → the tunnel → Interface name.**
@@ -518,20 +531,20 @@ these devices - "Cannot assign an IP configuration type to a tunnel interface" -
 because pig owns that address and sets it itself. Assigning the interface
 changes nothing about it, and no rule is written until you write one.
 
-Two conditions on the field:
+One thing the name does bind: **one name, one interface.** The kernel refuses a
+name something already holds and takes that tunnel down at startup, so the plugin
+drops a duplicated or unusable name from the generated file and says so in
+`/var/log/pig.out` rather than passing it on. A tunnel whose *Interface name* is
+empty stays a `tun` device: working, unrulable, and renumbered whenever anything
+else opens a tunnel first.
 
-* **The binary has to know it.** Renaming happens in the adapter code, and the
-  release does not have it yet: a `v0.2.3` box reads the configuration, drops
-  the unknown key without a word, and leaves the tunnel a `tun` device, so the
-  name you typed simply never appears in **Assignments**. It needs a build of
-  the branch named in [FREEBSD-STATUS.md](FREEBSD-STATUS.md), which is where the
-  kernel's own rules for these names are written down.
-* **One name, one interface.** The kernel refuses a name something already holds
-  and takes that tunnel down at startup, so the plugin drops a duplicated or
-  unusable name from the generated file and says so in `/var/log/pig.out` rather
-  than passing it on. A tunnel whose *Interface name* is empty stays a `tun`
-  device: working, unrulable, and renumbered whenever anything else opens a
-  tunnel first.
+The renaming is pig's job, not the plugin's, which is what the **pig 0.2.4**
+requirement in the header is about: an older binary reads the file, drops the key
+silently and leaves the tunnel a `tun` device, so the name you typed never reaches
+**Assignments** and nothing says why. The kernel's own rules for these names - one
+letter then letters and digits, at most 15 characters, no driver prefix and no
+trailing unit number required - are written down in
+[FREEBSD-STATUS.md](FREEBSD-STATUS.md).
 
 ## 8. Verify
 
@@ -553,18 +566,17 @@ ifconfig                        # the tun, under its Interface name if you set o
 netstat -rn | grep <tunnel-net> # the connected route for your own tunnel network
 ```
 
-On the `v0.2.3` binary expect the connected route **and nothing else**: its
-routing package has no FreeBSD backend, so a network in the GUI's *Tunnel routes*
-that sits outside that tunnel's own address needs a **System → Routes** entry
-(see [FREEBSD-STATUS.md](FREEBSD-STATUS.md)). `netstat -rn` is where you check
-it, and the log tells you which binary you are running: `v0.2.3` says
-`Routing <net> to <gw> via tun0` and never contradicts itself, a binary with
-[PR #25](https://github.com/riraccuia/pig/pull/25) in it follows that line with
-`Failed to add tunnel route for <net>: route management not implemented for this
-platform`, and a build of the branch the status page names installs the route and
-means both lines. If the connected route is there but ping still fails, check the
-interface flags and ARP with `ifconfig <the tunnel's interface>` and `arp -n` —
-the same page explains why, and the fix for each case.
+0.2.4 installs the routes the GUI's *Tunnel routes* asks for, so `netstat -rn`
+should show your own tunnel network **and** every network you configured. If it
+shows the connected route and nothing else, the binary is older than the plugin:
+`v0.2.3` has no FreeBSD routing backend, and its log says
+`Routing <net> to <gw> via tun0` and never takes the claim back, so it reads like
+success. `pig -version` settles that, and for a box you cannot update the
+workaround is **System → Routes**, which core installs itself and which survives
+reboots and config sync (see [FREEBSD-STATUS.md](FREEBSD-STATUS.md)). If the
+connected route is there but ping still fails, check the interface flags and ARP
+with `ifconfig <the tunnel's interface>` and `arp -n` — the same page explains
+why, and the fix for each case.
 
 ## 9. Logs — do not add newsyslog
 

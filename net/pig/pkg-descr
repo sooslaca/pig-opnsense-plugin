@@ -9,6 +9,13 @@ it generates is self contained: no ICE/STUN discovery, no MQTT
 signalling, no external identity provider and no DNS lookup, so the
 resulting tunnels work on an isolated network.
 
+A tunnel can be given an interface name of its own (pig0, pighub). That is
+what makes it assignable under Interfaces -> Assignments and therefore
+reachable by a firewall rule, the way an OpenVPN client interface is:
+OPNsense hides every device named tun*, and the tun numbers the kernel picks
+move between restarts. Naming, and the routes for the networks you list, both
+need the pig binary 0.2.4 or newer.
+
 The pig binary itself is not part of this package and is not fetched at
 install time; see the plugin README for how to place it.
 
@@ -18,4 +25,6 @@ Plugin Changelog
 1.0
 
 * Initial release: global settings, listen and connect tunnels, mTLS
-  trust, per tunnel routes, service control and Apply integration.
+  trust, per tunnel routes, interface naming for firewall rules, service
+  control and Apply integration. Needs pig 0.2.4 for the names and for
+  routes installed on FreeBSD.

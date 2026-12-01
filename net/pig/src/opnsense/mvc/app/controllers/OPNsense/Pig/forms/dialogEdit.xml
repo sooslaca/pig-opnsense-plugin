@@ -105,7 +105,7 @@
         <id>tunnel.adapter_name</id>
         <label>Interface name</label>
         <type>text</type>
-        <help>Name of the interface this tunnel creates, for example pig0. Empty keeps the kernel default, tun0, tun1 and so on, and those numbers move when something else opens a tunnel first, so a rule written for one may end up on another after a restart. A name you choose stays put, and because OPNsense hides devices named tun*, only a renamed device appears under Interfaces -> Assignments; assign it there and the tunnel gets a firewall rules tab of its own, like an OpenVPN client. Setting a name also gives the tunnel an adapter of its own, so set a tunnel address with it. Names must be unique across tunnels. The option needs a pig newer than the v0.2.3 release, which does not have it and ignores this field.</help>
+        <help>Name of the interface this tunnel creates, for example pig0. Empty keeps the kernel default, tun0, tun1 and so on, and those numbers move when something else opens a tunnel first, so a rule written for one may end up on another after a restart. A name you choose stays put, and because OPNsense hides devices named tun*, only a renamed device appears under Interfaces -> Assignments; assign it there and the tunnel gets a firewall rules tab of its own, like an OpenVPN client. Setting a name also gives the tunnel an adapter of its own, so set a tunnel address with it. Names must be unique across tunnels, and one name can belong to one interface only: a name another interface already holds stops that tunnel from coming up.</help>
         <grid_view>
             <sequence>39</sequence>
         </grid_view>

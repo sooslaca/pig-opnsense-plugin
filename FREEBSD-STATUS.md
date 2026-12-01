@@ -2,11 +2,15 @@
 
 **The binary builds.** `make pig-freebsd` on any machine with a Go toolchain
 produces the `/usr/local/bin/pig` the plugin manages; nothing here needs a
-FreeBSD host. What the port did not do - install kernel routes, which matters for
-the route fields in the plugin's GUI - has a backend now, but only on the
-unreleased branch `feat/freebsd-route-and-more`, so the `v0.2.3` download still
-installs none. Everything below is measured on this machine (Linux, Go 1.27,
-x/sys v0.48.0), not inferred from docs.
+FreeBSD host. What the port did not do -
+install kernel routes, which matters for the route fields in the plugin's GUI -
+has a backend now, in `v0.2.4`, the current release, which also carries
+`adapter_name`, the interface name this plugin adds firewall rules through.
+**The plugin needs 0.2.4** and carries no compatibility path for `v0.2.3` or any
+older binary: an old one accepts the configuration, ignores the name and installs no
+routes, and complains about neither, so `pig -version` is the only thing that tells
+them apart. Everything below is measured on this machine (Linux, Go 1.27, x/sys
+v0.48.0), not inferred from docs.
 
 ```
 $ make pig-freebsd
@@ -16,38 +20,53 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -ldflags='-s -w' \
 
 $ file bin/pig-freebsd-amd64
 ELF 64-bit LSB executable, x86-64, version 1 (FreeBSD), statically linked,
-... for FreeBSD 12.3, FreeBSD-style, not stripped
+... for FreeBSD 12.3, FreeBSD-style, stripped
 ```
 
-That target stamps no version, so the result answers `pig -version` with
+Re-measured at the `v0.2.4` tag, which is the tree that release came from. The
+target stamps no version, so the result answers `pig -version` with
 `v0.0.0-localdev` (`cmd/pig/main.go:31`) - which is a useful thing to see, because
 it says the binary came from this tree rather than from a release. The release
 workflow is what injects the tag with `-X main.Version`.
+
+That build is 15,888,554 bytes; the release asset of the same source is 15,909,034.
+A byte count therefore does not identify a build, which is why INSTALL.md checks
+`pig -version` rather than `ls -l` when it asks whether the box has the binary this
+plugin needs.
 
 `go build ./...` and `go vet ./...` are clean for `GOOS=freebsd`, and `cmd/pig`
 also cross-builds for `386`, `arm`, `arm64` and `riscv64`. There is no cgo in
 the tree, so cross-compiling needs no toolchain beyond Go.
 
-It is in a release: `v0.2.3`, tagged at `af346b132`, published 2026-11-30,
-carries `pig-freebsd-amd64.zip` - 6,266,463 bytes, sha256
-`709aa7147f00b525b576e26e4fc30231f95fc83e71f7c4c0c53260a0414afd10`, which is what
-the release publishes and what the download hashed to here. Unpacked it holds one
-file of 15,847,594 bytes, and `file(1)` calls it `ELF 64-bit LSB executable,
-x86-64, version 1 (FreeBSD), statically linked, ... for FreeBSD 12.3,
-FreeBSD-style, stripped`. The tag is stamped into it
-(`-X main.Version=${{ github.ref_name }}` in the workflow, and the string
-`v0.2.3` is in the binary), so `pig -version` answers `v0.2.3` - not something run
-here, since this machine is Linux and the binary is not. The plugin needs no build
-step for the binary either way; INSTALL.md step 2 is the download.
+It is in a release: `v0.2.4`, tagged at `f76a38e`, published 2026-12-01, carries
+`pig-freebsd-amd64.zip` - 6,293,420 bytes, sha256
+`431a4eaf37876b528ed63ecfd4c54d70f8ff6308c8960386fe6d92558c6a597f`, which is what the
+download hashed to here. Unpacked it holds one file of 15,909,034 bytes, sha256
+`01aae832cf26c3dfc338aabc63c8b525084521681034abc6d1cd372346b77341`, and `file(1)`
+calls it `ELF 64-bit LSB executable, x86-64, version 1 (FreeBSD), statically linked,
+... for FreeBSD 12.3, FreeBSD-style, stripped`.
 
-Two things to know about that asset. Neither of the two changes below is in it: it
-describes routes as installed and asks the tun to come up broadcast, exactly as
-`v0.2.2` did, which is checkable without a FreeBSD box
-because a stripped Go binary keeps its string literals - `strings` finds no
-`not implemented for this platform` in it. And `af346b132` is not in this clone at
-all: this checkout sits at `8e608c6`, so the release line has moved ahead of the
-commit everything above was measured on. Fetch before comparing a local build
-against a release build.
+**Both digests are ours.** The release carries no checksum file - its sixteen assets
+are all zips - and its notes name no digest, so nothing you download can be compared
+against anything published upstream. That is worth knowing before an install is
+called corrupt.
+
+The tag is stamped into the binary (`-X main.Version=${{ github.ref_name }}` in the
+workflow), and that half is testable here: the same tag's `pig-linux-amd64` asset
+runs on this Linux machine and answers `pig -version` with `v0.2.4`. The plugin's
+whole harness passes against that binary, so the FreeBSD asset of the same tag is
+known to carry the parser this plugin writes for - which is the part the release
+notes promise: "OS routing is now available on freebsd" and a custom adapter name.
+The plugin needs no build step for the binary either way; INSTALL.md step 2 is the
+download.
+
+Two things to know about that asset, and neither needs a FreeBSD box, because a
+stripped Go binary keeps its string literals. Both changes below **are** in it: the
+shipped `pig-freebsd-amd64` carries the `adapter_name` key, the `renameTUN` that
+installs it and the routing-socket code, where the `v0.2.3` asset carries none of
+them. And the release is not in this clone at all: this checkout sits at `8e608c6`,
+behind `f76a38e`, so a `make pig-freebsd` run here still reproduces `v0.2.3` gaps.
+Fetch, or build from the tag, before comparing a local build against a release one.
 
 What the release does not have is a check on every push. `release-tag.yml` is the
 only workflow in the repository and it fires on a tag, so nothing builds
@@ -66,33 +85,36 @@ section at the end.
 The adapter reads and writes 4-byte address-family-prefixed frames, which is
 what `TUNSIFHEAD` mode requires, and `Write()` accepts IPv4 and IPv6 only.
 
-## Three changes upstream, in no release yet
+## Three changes upstream, released in 0.2.4
 
-Found by reading, not by hitting them, and none needs a FreeBSD host to write.
-Two are in the branch `feat/freebsd-route-and-more`, which was cut at `af346b1` -
-the commit `v0.2.3` is tagged at - so the branch *is* the release plus three
-commits, and the next release will be that content unless more lands first. **None
-of it is in this checkout**, which sits behind the release: `applyRoute` still
-returns `nil` (`pkg/route/route_others.go:40-42`) and the `TUNSIFMODE` call still
-asks for broadcast (`config_freebsd.go:167`). A `make pig-freebsd` run on this
-tree therefore reproduces the release behaviour, gaps included - building does not
-get any of the three for you:
+Found by reading, not by hitting them, and none needs a FreeBSD host to write. All
+three are in `v0.2.4`, which was cut from the branch `feat/freebsd-route-and-more`
+and merged squashed as `f76a38e`, so the branch's commit SHAs do not appear in the
+release's history - the content does, and the diff between the reviewed branch and
+the tag is two lines of a debug print removed. **None of it is in this checkout**,
+which sits behind the release: `applyRoute` still returns `nil`
+(`pkg/route/route_others.go:40-42`) and the `TUNSIFMODE` call still asks for
+broadcast (`config_freebsd.go:167`). A `make pig-freebsd` run on this tree therefore
+reproduces `v0.2.3`, gaps included - building *this* tree does not get any of the
+three for you.
 
 | Change | Where it stands |
 | --- | --- |
-| `pkg/route`: a routing-socket backend for FreeBSD | `2878b19` on the branch. `pkg/route/route_bsd.go` holds the socket (`AF_ROUTE`, `SOCK_RAW`), the `RTM_ADD`/`RTM_DELETE` message builder and the watch, with `route_bsd_darwin.go` and `route_bsd_freebsd.go` for what differs; `route_others.go` keeps the stub for the rest. This is the fix the `b844dfb` message promised ("currently lacking support for OS routing which will come in as another PR soon"). Gap 1 is closed by it - see the note there for what the plugin then has to change |
-| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Merged into that branch as `fe08054`, and on the branch it only ever speaks for the platforms the new backend does not cover. Gap 1 shows what that changes and what it does not |
-| `pkg/adapter/config_freebsd.go`: `IFF_NOARP` added to the `TUNSIFMODE` request | still nowhere. It came in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - and the branch above does not carry it either. Gap 2 |
+| `pkg/route`: a routing-socket backend for FreeBSD | `2878b19`, released in `f76a38e`. `pkg/route/route_bsd.go` holds the socket (`AF_ROUTE`, `SOCK_RAW`), the `RTM_ADD`/`RTM_DELETE` message builder and the watch, with `route_bsd_darwin.go` and `route_bsd_freebsd.go` for what differs; `route_others.go` keeps the stub for the rest. This is the fix the `b844dfb` message promised ("currently lacking support for OS routing which will come in as another PR soon"). Gap 1 is closed by it, and the plugin's FreeBSD route warning went away with the news |
+| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Merged as `fe08054`, an ancestor of the `v0.2.4` tag rather than part of the squash, and in the release it only ever speaks for the platforms the new backend does not cover. Gap 1 shows what that changes and what it does not |
+| `pkg/adapter/config_freebsd.go`: `IFF_NOARP` added to the `TUNSIFMODE` request | still nowhere. It came in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - and `v0.2.4` does not carry it either: `git grep IFF_NOARP v0.2.4` is empty, so the request the shipped binary makes still asks for broadcast. Gap 2, and now the only one of these still open |
 
-The branch also renames the tun to a name from the configuration (`6ee4049`, TOML
-key `adapter_name`), which is what the plugin's Interface name field is for; the
-kernel rules that field is written against are in the naming section below. The
-branch cross-builds clean here - `CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build
-./cmd/pig` and `go vet` on `pkg/route` and `pkg/adapter`, both quiet - which is as
-far as a Linux machine can take it: `AF_ROUTE` message formats are only proven on
-a box.
+The release also renames the tun to a name from the configuration (`6ee4049` on the
+branch, TOML key `adapter_name`), which is what the plugin's Interface name field is
+for; the kernel rules that field is written against are in the naming section below.
+What a Linux machine can prove about it has been done, and the release improves the
+evidence: the tag's `pig-linux-amd64` asset runs here, so the plugin's harness can be
+run against the release parser itself rather than a local build, and the generated
+config comes back with `"adapter_name": "pighub"` beside the address and the MTU.
+What is left is what only a kernel can say - `AF_ROUTE` message formats, and whether
+`SIOCSIFNAME` accepts the name at the moment the adapter asks.
 
-## Gap 1 - pig does not install kernel routes on FreeBSD (certain, from the code)
+## Gap 1 - `v0.2.3` installs no kernel routes on FreeBSD (certain, from the code; closed in `v0.2.4`)
 
 `pkg/route` still has real backends for three platforms only:
 
@@ -138,17 +160,18 @@ path is never taken.
 GUI carry traffic; a topology that needs a route outside them does not.** The fix
 was to port the routing-socket manager - the darwin backend as the base, with
 `AF_ROUTE`, `RTM_ADD` and `RTM_DELETE` from `golang.org/x/sys/unix` - and
-`2878b19` on the branch is that port, so once it is released the table above
-describes the release only. Until then, OPNsense can do it instead: **System →
-Routes** entries survive reboots and config sync, and `netstat -rn` shows them.
+`2878b19` is that port, so on 0.2.4 the table above describes the release before
+it. On an older binary, OPNsense can do it instead: **System → Routes** entries
+survive reboots and config sync, and `netstat -rn` shows them.
 
-The plugin takes the same view, and it is one line to undo when the release
-lands: `PIG_INSTALLS_ROUTES = platform.system() != "FreeBSD"`
-(`generate_config.py`) is what makes a FreeBSD box warn about every route field
-in the GUI, and `warn_routes_pig_cannot_install()` is the warning it prints.
-Flipping it against a binary built from the branch would hide the warning from a
-`v0.2.3` box, so it goes with the version check the Interface name help text
-already asks the operator to make by eye.
+The plugin targets 0.2.4 and carries no compatibility path, so the FreeBSD
+special-casing is gone from `generate_config.py`: it used to warn about every
+route field on a FreeBSD box (`PIG_INSTALLS_ROUTES`, with
+`warn_routes_pig_cannot_install()` printing it), which on 0.2.4 would simply be a
+wrong warning. What is left is the version, and `pig -version` answers it. A route
+field that appears to do nothing on a box is that check away from an explanation,
+because the release binary logs `Routing <net> to <gw> via tun0` and never takes
+the claim back.
 
 ## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (a closed PR fixes it, verify on the box)
 
@@ -202,7 +225,7 @@ known.
 ## Naming the tun: what the kernel allows
 
 The plugin offers an Interface name per tunnel - `adapter_name` in the generated
-TOML, `renameTUN()` in `pkg/adapter/config_freebsd.go` on the branch - so that a
+TOML, `renameTUN()` in `pkg/adapter/config_freebsd.go`, 0.2.4 onward - so that a
 tunnel can be given a name OPNsense will list for firewall rules, which is
 INSTALL.md step 7. The kernel's rules are what that field is written against, and
 they are looser than `ifconfig(8)` makes them sound. From `sys/net/if.c`
@@ -219,11 +242,11 @@ case SIOCSIFNAME:
 
 Two consequences. The new name arrives through `ifr_data` **as a pointer**, not
 through `ifr_ifru.ifr_newname`, which is the slot a `SIOCSIFNAME` on Linux reads:
-the branch is right to fill an `ifreq` whose union holds
+the release is right to fill an `ifreq` whose union holds
 `uintptr(unsafe.Pointer(&newnp[0]))`, and a port that copied Linux's
 `ifr_newname` would hand the kernel a name where it expects an address.
 `copyinstr` also means the name must be NUL-terminated within `IFNAMSIZ`, which is
-what the branch's `len(newName) >= unix.IFNAMSIZ` guard is for.
+what the release's `len(newName) >= unix.IFNAMSIZ` guard is for.
 
 `if_rename()` then takes anything non-empty:
 
@@ -249,25 +272,28 @@ is accepted here and then behaves badly in every userland tool that splits a nam
 from its unit, so the model masks the field to one letter then letters and digits,
 at most 15 characters.
 
-Two things the branch leaves on the table, worth a note on the pull request that
-carries it:
+One thing the release settled, and one it left on the table:
 
-* `renameTUN()` announces itself with `fmt.Printf("renameTUN: netfd=%d, oldName=%s,
-  newName=%s\n", ...)`, so a start writes to stdout - into `/var/log/pig.out`,
-  beside the rc script's own output - rather than through the logger the rest of
-  the package uses. It is the only `Printf` in `pkg/adapter`.
-* Length is the only validation, and `unix.ByteSliceFromString(config.Name)` on
-  Linux discards its error, so a name carrying an embedded NUL truncates silently
-  there. The GUI cannot produce either case; a hand-edited `/usr/local/etc/pig/pig.toml`
-  can.
+* `renameTUN()` used to announce itself with `fmt.Printf("renameTUN: netfd=%d,
+  oldName=%s, newName=%s\n", ...)`, so a start wrote to stdout - into
+  `/var/log/pig.out`, beside the rc script's own output - rather than through the
+  logger the rest of the package uses. That is gone: the diff between the reviewed
+  branch and the tag is exactly that print coming out, and the string is absent from
+  the shipped FreeBSD binary.
+* Length is still the only validation (`len(newName) >= unix.IFNAMSIZ`), and
+  `unix.ByteSliceFromString(config.Name)` on Linux discards its error, so a name
+  carrying an embedded NUL truncates silently there. The GUI cannot produce either
+  case; a hand-edited `/usr/local/etc/pig/pig.toml` can. Worth a note on the next
+  pull request that touches the file.
 
 ## What is proven without a FreeBSD box
 
 | Claim | Evidence |
 | --- | --- |
-| The generated configuration is what pig accepts | `PIG=/path/to/pig tests/run_tests.sh` feeds fixtures through the generator and then through `pig -config <file> -to-cfg json`, hub and client both, against the current tree |
-| ... and what the release accepts | the same harness against a build of the `v0.2.3` tag: exit 0, and `adapter_name` is *absent* from its `-to-cfg json` echo. A key the adapter table does not know is dropped without a word - `AdapterConfig.UnmarshalTOML` (`pkg/config/marshal.go:55`) reads `adapter_type` and `adapter_config` only, and nothing in the tree consults `Undecoded()` - so a `v0.2.3` box keeps the `tun` naming and says nothing about it. The nested `[adapter.adapter_config]` shape is the one it does read, which is why the generator writes it nested |
-| ... and what the branch accepts | the same harness against a branch build, whose echo carries `"adapter_name": "pighub"` next to the address and the MTU |
+| The generated configuration is what pig accepts | `PIG=/path/to/pig tests/run_tests.sh` feeds fixtures through the generator and then through `pig -config <file> -to-cfg json`, hub and client both - most recently against the `v0.2.4` release's own `pig-linux-amd64` asset, which is the same parser the FreeBSD asset carries |
+| Why an old binary fails silently, which is why the requirement is a version | the same harness against a build of the `v0.2.3` tag: exit 0, and `adapter_name` is *absent* from its `-to-cfg json` echo. A key the adapter table does not know is dropped without a word - `AdapterConfig.UnmarshalTOML` (`pkg/config/marshal.go:55`) reads `adapter_type` and `adapter_config` only, and nothing in the tree consults `Undecoded()` - so nothing in a log or a status page will ever tell the operator that the binary is too old. It is also what proves the nested `[adapter.adapter_config]` shape is the right one to write: that is the table both `v0.2.3` and `v0.2.4` read |
+| ... and what 0.2.4 accepts | that release asset, not a local build: `pig -version` answers `v0.2.4`, and its echo of the generated hub config carries `"adapter_name": "pighub"` inside `[tunnels.adapter.adapter_config]`, next to the address and the MTU |
+| Both features are in the shipped FreeBSD binary | a stripped Go binary keeps its string literals, so `grep -a` on the release's `pig-freebsd-amd64` is a check without a box: `adapter_name` and `renameTUN` are there, the routing-socket code is there, and the `renameTUN: netfd=` debug print is *not* - which is the entire difference between the reviewed branch and the tag |
 | A name the kernel would refuse never reaches it | `tests/run_tests.sh` renders a database whose tunnels claim a duplicate name and a name with a dash, and asserts each is dropped from the TOML with a warning on stderr; `tests/pig_devices_test.php` asserts `pig_devices()` offers only the names that survived |
 | It runs | hub `listen` + client `connect` over `tun` (10.66.0.1/24 ↔ 10.66.0.2/24), 3/3 pings in a network namespace with no default route |
 | It is air-gapped | the harness greps the output for `stun|mqtt|broker|nextcloud|hivemq|oidc|oauth|jwt|auth` outside comments and fails on a hit |

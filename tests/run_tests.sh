@@ -148,7 +148,7 @@ cat >"$WORK/names.xml" <<'EOF'
 EOF
 names_err="$WORK/names.err"
 names_out="$WORK/names.toml"
-"$PY" -I "$GEN" -c "$WORK/names.xml" -o "$names_out" 2>"$names_err" \
+"$PY" -I "$GEN" -c "$WORK/names.xml" -o "$names_out" >/dev/null 2>"$names_err" \
     || fail "a config with unusable interface names must still render"
 
 expect_warning() {
