@@ -3,10 +3,16 @@
 # Install os-pig on an OPNsense box with no network access.
 #
 # Copy the .pkg built by scripts/build-package.sh onto the box (scp, USB stick,
-# whatever you have), copy a FreeBSD pig binary alongside it, then run this
-# script as root:
+# whatever you have), then run this script as root:
 #
-#   sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig
+#   sh install-on-box.sh /tmp/os-pig-1.0.pkg              # if it carries pig
+#   sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig     # if it does not
+#
+# A package built with --pig-binary holds /usr/local/bin/pig itself and needs no
+# second file, which is the shape to hand somebody who has one stick and no
+# uplink. The plain package does not, so pass a FreeBSD pig binary as the second
+# argument and it gets placed afterwards; passing one anyway overrides whatever
+# the package carries.
 #
 # It installs the package, registers it with OPNsense, places the binary,
 # regenerates the configd templates and restarts configd so the new actions show
@@ -18,23 +24,49 @@
 set -eu
 
 [ "$(id -u)" -eq 0 ] || { printf 'run as root\n' >&2; exit 1; }
-[ $# -eq 2 ] || { printf 'usage: %s <os-pig-<version>.pkg> <pig-binary>\n' "$0" >&2; exit 2; }
+case $# in
+    1|2) ;;
+    *) printf 'usage: %s <os-pig-<version>.pkg> [pig-binary]\n' "$0" >&2; exit 2 ;;
+esac
 
 PKG=$1
-BINARY=$2
+BINARY=${2:-}
 
 [ -f "$PKG" ] || { printf 'FAIL: no such package: %s\n' "$PKG" >&2; exit 1; }
-[ -f "$BINARY" ] || { printf 'FAIL: no such binary: %s\n' "$BINARY" >&2; exit 1; }
+if [ -n "$BINARY" ]; then
+    [ -f "$BINARY" ] || { printf 'FAIL: no such binary: %s\n' "$BINARY" >&2; exit 1; }
+fi
+
+# Whether the package carries the binary is a property of the file, not of the
+# arguments, so ask the file. pkg(8) cannot answer this: it lists the files of an
+# installed package, not of one still sitting in /tmp. A .pkg is a zstd-compressed
+# tar, which the base tar of anything still supported reads.
+if ! LIST=$(tar -tf "$PKG" 2>/dev/null); then
+    printf 'warning: cannot list %s, so this script cannot tell whether the\n' "$PKG" >&2
+    printf '         package carries /usr/local/bin/pig. It will place a binary\n' >&2
+    printf '         only if you pass one, and check afterwards either way.\n' >&2
+    HAS_BINARY=-1
+else
+    HAS_BINARY=$(printf '%s\n' "$LIST" | sed 's|^\./||' \
+        | grep -c '^/usr/local/bin/pig$' || true)
+fi
+
+if [ "$HAS_BINARY" = 0 ] && [ -z "$BINARY" ]; then
+    printf 'FAIL: %s does not carry /usr/local/bin/pig and no binary was given.\n' "$PKG" >&2
+    printf '      Pass one:   %s %s /tmp/pig\n' "$0" "$PKG" >&2
+    printf '      Or ship a package that does: build-package-linux.py --pig-binary\n' >&2
+    exit 1
+fi
 
 # A Linux binary installs happily and then fails to exec, which is a confusing
 # way to find out. FreeBSD is tier1/amd64 for the plugins we care about.
-if command -v file >/dev/null 2>&1; then
+if [ -n "$BINARY" ] && command -v file >/dev/null 2>&1; then
     if ! file "$BINARY" | grep -q 'FreeBSD'; then
         printf 'FAIL: %s is not a FreeBSD binary:\n      %s\n' "$BINARY" "$(file -b "$BINARY")" >&2
         printf '      build it with "make pig-freebsd" on any machine with Go; see INSTALL.md.\n' >&2
         exit 1
     fi
-else
+elif [ -n "$BINARY" ]; then
     printf 'warning: file(1) is unavailable, cannot check the binary belongs to FreeBSD\n' >&2
 fi
 
@@ -73,8 +105,25 @@ else
     printf 'note: %s is missing, so this is not an OPNsense box: no registration\n' "$REGISTER" >&2
 fi
 
-printf 'installing the pig binary as /usr/local/bin/pig\n'
-install -m 0755 -o root -g wheel "$BINARY" /usr/local/bin/pig
+if [ -n "$BINARY" ]; then
+    if [ "$HAS_BINARY" = 1 ]; then
+        printf 'note: this package provides /usr/local/bin/pig itself; the copy of\n'
+        printf '      %s replaces it.\n' "$BINARY"
+    fi
+    printf 'installing the pig binary as /usr/local/bin/pig\n'
+    install -m 0755 -o root -g wheel "$BINARY" /usr/local/bin/pig
+elif [ "$HAS_BINARY" = 1 ]; then
+    [ -x /usr/local/bin/pig ] \
+        || { printf 'FAIL: the package was to install /usr/local/bin/pig and did not.\n' >&2; exit 1; }
+    printf 'the package carries /usr/local/bin/pig, nothing to place\n'
+elif [ -x /usr/local/bin/pig ]; then
+    printf 'using the /usr/local/bin/pig already on this box\n'
+else
+    printf 'FAIL: nothing provides /usr/local/bin/pig.\n' >&2
+    printf '      Place a FreeBSD build there, or install a package built with\n' >&2
+    printf '      build-package-linux.py --pig-binary.\n' >&2
+    exit 1
+fi
 
 printf 'checking the binary runs\n'
 /usr/local/bin/pig -version 2>/dev/null || /usr/local/bin/pig -h >/dev/null 2>&1 \

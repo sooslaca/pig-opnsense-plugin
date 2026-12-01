@@ -121,7 +121,7 @@ Measured on the build above:
 
 | Field | Value | Comes from |
 | --- | --- | --- |
-| `abi`, `arch` | `FreeBSD:*:*`, `freebsd:*:*` | wildcarded by the framework: a plugin has no compiled code, so the build machine's release does not lock the package |
+| `abi`, `arch` | `FreeBSD:*:*`, `freebsd:*:*` | wildcarded by the framework: a plugin has no compiled code, so the build machine's release does not lock the package. This is the build that claim belongs to — a package carrying the pig binary (`--pig-binary`, see README.md) keeps the wildcards and guards the architecture in the rc script instead |
 | `annotations.product_abi` | `26.7` | `opnsense-version -a` when that binary exists, otherwise a literal `26.7` in `Mk/defaults.mk` - a stock FreeBSD VM takes the fallback |
 | `annotations.product_hash` | `fb8518af` | `git` on the plugins checkout, so a tarball build without `.git` differs |
 | `annotations.product_tree` | `52093a6e...` | a hash of the plugin tree contents: changes when any file content changes |

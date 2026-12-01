@@ -13,6 +13,10 @@
 #   PIG=/path/to/pig ./tests/run_tests.sh # also validate with pig -to-cfg
 #   GOLDEN=os-pig-1.0.pkg ./tests/run_tests.sh  # diff the package build against
 #                                               # one a real pkg create wrote
+#   PIG_FREEBSD=/path/to/pig-freebsd-amd64 ./tests/run_tests.sh
+#                                       # also pack a real FreeBSD binary in; the
+#                                       # embedding tests otherwise use headers
+#                                       # this script writes, so they run anywhere
 #   SKIP_LINT=1 ./tests/run_tests.sh      # generator tests only
 #   SKIP_PKG=1  ./tests/run_tests.sh      # skip the package build
 #
@@ -149,6 +153,85 @@ else
         printf 'ok   %s payload files (%d from src/ plus the generated version file)\n' \
             "$N" "$WANT"
         printf 'note: GOLDEN=/path/to/os-pig-1.0.pkg also diffs it against a FreeBSD build\n'
+    fi
+
+    # --pig-binary puts the binary inside the package, which makes it the whole
+    # install on a box with no uplink. Tested against synthesised ELF headers
+    # rather than a real build of pig: what is under test is the packager's own
+    # rules - what it accepts, where it writes it, what the manifest then says -
+    # and those have to hold on this machine, which could not exec a FreeBSD
+    # binary if it had one. PIG_FREEBSD= re-runs the accept path with the real
+    # thing.
+    printf '\npackaging a binary into the package\n'
+    "$PY" -I - "$WORK/pig-fbsd" "$WORK/pig-linux" "$WORK/pig-aarch64" <<'PYEOF'
+import struct, sys
+def elf(osabi=9, machine=0x3E, note=b''):
+    h = bytearray(80)
+    h[0:4] = b'\x7fELF'
+    h[4], h[5], h[6], h[7] = 2, 1, 1, osabi      # ELFCLASS64, little-endian, OS/ABI
+    struct.pack_into('<H', h, 16, 2)             # e_type = ET_EXEC
+    struct.pack_into('<H', h, 18, machine)       # e_machine
+    return bytes(h) + note
+# FreeBSD/amd64 (OS/ABI 9), Linux/amd64 (a Linux toolchain leaves the byte at 0),
+# and the amd64 header with an aarch64 machine field.
+open(sys.argv[1], 'wb').write(elf(note=b'the payload the package must carry verbatim\n'))
+open(sys.argv[2], 'wb').write(elf(osabi=0))
+open(sys.argv[3], 'wb').write(elf(machine=0xB7))
+PYEOF
+    [ -s "$WORK/pig-fbsd" ] || fail "could not write the test binaries"
+
+    BUILD=$("$PY" -I "$PACKAGER" --pig-binary "$WORK/pig-fbsd" \
+        --out "$WORK/embed.pkg" 2>&1) \
+        || fail "the build with an embedded binary failed: $BUILD"
+    SRC_N=$(find "$ROOT/net/pig/src" -type f | wc -l | tr -d ' ')
+    N=$(printf '%s\n' "$BUILD" | sed -n 's/^  payload files: //p')
+    [ "$N" = "$((SRC_N + 2))" ] \
+        || fail "with a binary the package holds $N files, expected $((SRC_N + 2))"
+    printf 'ok   the binary joins the %d from src/ and the version file\n' "$SRC_N"
+
+    "$PY" -I - "$WORK/embed.pkg" "$WORK/pig-fbsd" "$PACKAGER" <<'PYEOF' \
+        || fail "the embedded binary is not where and what the package claims"
+import importlib.util, sys
+pkgfile, binary, packager = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("bp", packager)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+built = mod.read_pkg(pkgfile)
+man = built["+MANIFEST"]
+src = open(binary, "rb").read()
+try:
+    assert mod.BINARY_PATH in man["files"], "the manifest does not list %s" % mod.BINARY_PATH
+    entry = man["files"][mod.BINARY_PATH]
+    assert entry["perm"] == "0755", "it is installed mode %s, not 0755" % entry["perm"]
+    data = built["data"][mod.BINARY_PATH]
+    assert data == src, "the payload differs from the binary (%d bytes vs %d)" % (len(data), len(src))
+    assert entry["sum"] == mod.pkgsum(src), "the recorded sum is not the binary's"
+    assert man["flatsize"] >= len(src), "flatsize does not count the binary"
+    assert mod.BINARY_PRESENT in man["desc"], "the description never mentions the binary"
+    assert mod.BINARY_ABSENT not in man["desc"], "the description still says the binary is elsewhere"
+except AssertionError as exc:
+    sys.exit(str(exc))
+PYEOF
+    printf 'ok   at /usr/local/bin/pig mode 0755, byte-identical, and described as included\n'
+
+    for bad in "$WORK/pig-linux" "$WORK/pig-aarch64" "$ROOT/net/pig/pkg-descr"; do
+        if "$PY" -I "$PACKAGER" --pig-binary "$bad" --out "$WORK/reject.pkg" \
+                >/dev/null 2>"$WORK/reject.err"; then
+            fail "$(basename "$bad") was accepted as a FreeBSD/amd64 pig binary"
+        fi
+        printf 'ok   refuses %s: %s\n' "$(basename "$bad")" \
+            "$(head -n 1 "$WORK/reject.err" | sed 's/^FAIL: //')"
+    done
+    if [ -n "${PIG_FREEBSD:-}" ]; then
+        [ -f "$PIG_FREEBSD" ] || fail "PIG_FREEBSD=$PIG_FREEBSD is not a file"
+        "$PY" -I "$PACKAGER" --pig-binary "$PIG_FREEBSD" \
+            --out "$WORK/embed-real.pkg" >/dev/null \
+            || fail "the real FreeBSD binary was refused: $PIG_FREEBSD"
+        printf 'ok   accepts the real FreeBSD build (%s bytes)\n' \
+            "$(wc -c <"$PIG_FREEBSD" | tr -d ' ')"
+    else
+        printf 'note: PIG_FREEBSD=/path/to/pig-freebsd-amd64 repeats this with a real binary\n'
     fi
 fi
 

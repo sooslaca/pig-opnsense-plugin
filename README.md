@@ -7,11 +7,12 @@ page, REST endpoints, a configd action set and an rc script. It covers only
 what pig needs to be configured, and the configuration it writes runs with no
 network access at all.
 
-> **Before anything else:** the binary is a download — release `v0.2.2` carries
+> **Before anything else:** the binary is a download — release `v0.2.3` carries
 > `pig-freebsd-amd64.zip`, and `make pig-freebsd` builds it from any machine with
-> Go if you would rather — but the port does not install kernel routes, so the
-> route fields in the GUI are the thing to read about first:
-> **[FREEBSD-STATUS.md](FREEBSD-STATUS.md)**.
+> Go if you would rather — though a package can carry it for you, which is what
+> `--pig-binary` is for (see [Two packages](#two-packages)). The port does not
+> install kernel routes either, so the route fields in the GUI are the thing to
+> read about first: **[FREEBSD-STATUS.md](FREEBSD-STATUS.md)**.
 
 ## Start here
 
@@ -21,8 +22,8 @@ network access at all.
 | [PKI.md](PKI.md) | CA and leaf certificates with `openssl`, no network |
 | [FREEBSD-STATUS.md](FREEBSD-STATUS.md) | what the port implements, the two runtime gaps left, and the commands that settle each one |
 | [FREEBSD-VM.md](FREEBSD-VM.md) | build the `.pkg` in a QEMU FreeBSD guest on Ubuntu, and which manifest fields vary by builder |
-| `scripts/build-package-linux.py` | build the `.pkg` with no FreeBSD at all, and diff it against a FreeBSD-built one |
-| `.github/workflows/release-pkg.yml` | build it on demand and publish the result as a GitHub release; the version comes from `net/pig/Makefile` |
+| `scripts/build-package-linux.py` | build the `.pkg` with no FreeBSD at all, with or without the binary inside, and diff it against a FreeBSD-built one |
+| `.github/workflows/release-pkg.yml` | build both packages on demand and publish them as a GitHub release; the version comes from `net/pig/Makefile` |
 | `tests/run_tests.sh` | generator → TOML → parsed by a real pig binary, then the package build |
 | `tests/lint_plugin.py` | offline stand-in for `make lint` (no php/xmllint needed) |
 
@@ -31,7 +32,7 @@ network access at all.
 ```
 net/pig/                      the plugin, as a plugins checkout expects it
   Makefile                    PLUGIN_NAME=pig -> package os-pig
-  src/etc/rc.d/os-pig         start/stop/status; regenerates the config first
+  src/etc/rc.d/os-pig         start/stop/status; checks the binary's arch, regenerates the config first
   src/etc/inc/plugins.inc.d/pig.inc   service + XMLRPC hooks core calls
   src/opnsense/mvc/app/
     models/OPNsense/Pig/      Pig.xml (the schema), ACL, Menu
@@ -72,8 +73,47 @@ trust is expressed only as local PEM paths. There is no DNS requirement: the
 generator warns when a peer address is a hostname, precisely because a
 closed network may have no resolver. The plugin needs no repository to install
 and no ports to run — no `PLUGIN_DEPENDS`, standard-library-only Python, and
-`pkg install --no-repo-update`. `tests/run_tests.sh` fails the build if any
-live line of the output mentions any of those systems.
+`pkg install --no-repo-update`. Built with `--pig-binary` it needs no second
+file either, so one copy to the box is the whole install.
+`tests/run_tests.sh` fails the build if any live line of the output mentions any
+of those systems.
+
+## Two packages
+
+The same plugin tree builds two packages, which differ only in whether the pig
+binary rides along:
+
+| | plain | with the binary inside |
+| --- | --- | --- |
+| build | `scripts/build-package-linux.py` | the same, with `--pig-binary /path/to/pig-freebsd-amd64` |
+| file | `dist/os-pig-1.0.pkg` | `dist/os-pig-1.0-with-binary-amd64.pkg` |
+| size | about 19 KB | about 6 MB |
+| installs `/usr/local/bin/pig` | no | yes, mode 0755 |
+| what the box still needs | the binary, placed by hand or passed to `install-on-box.sh` | nothing |
+| `tests/run_tests.sh` builds it and checks the payload | file count | file count, mode 0755, byte-identity, the description, and three refusals |
+| release workflow | always built | built unless `embed: false` is passed |
+
+The second is the one to hand over with one USB stick and no uplink: there is no
+second file to lose. What it costs is the obvious thing — a package holding a
+Go binary belongs to one architecture, and the plain package has never had to
+claim that. Three consequences, each of which fails loudly rather than quietly:
+
+* the packager reads the ELF header and refuses a Linux, an aarch64 or a
+  truncated binary before it writes anything (`read_pig_binary`);
+* the manifest still wildcard-grades its ABI, because pinning `--arch` would
+  refuse other FreeBSD releases on the same architecture along with the other
+  architectures, and installing anywhere is worth more here. So
+  `src/etc/rc.d/os-pig` reads those same header bytes at start and declines to
+  launch a binary that cannot exec, rather than writing a pid file for a process
+  that never existed;
+* `product_tree` now covers the binary's bytes, so the package's identity moves
+  when the pig build moves. It is no longer a hash of this tree alone.
+
+It is also the one place this plugin stops looking like an `opnsense/plugins`
+plugin: upstream ships source and configuration, and a binary would come from a
+port via `PLUGIN_DEPENDS` instead. The plain build is that shape; the embedded
+one is a distribution format, and that is worth knowing before sending it
+upstream.
 
 ## Deliberately absent
 
@@ -92,16 +132,19 @@ live line of the output mentions any of those systems.
   network exists. Two things say so: the generator warns on stderr whenever a
   tunnel asks for a route outside that network, and pig logs
   `route management not implemented for this platform` for each route it cannot
-  add - that second one only from this tree, not from the `v0.2.2` binary, which
-  announces the route and then stays quiet. **System → Routes** is where those
+  add - that second one only from a build carrying
+  [PR #25](https://github.com/riraccuia/pig/pull/25), which is open and in no
+  release: the `v0.2.2` and `v0.2.3` downloads both say `Routing <net> to <gw> via
+  tun0` and never contradict themselves. **System → Routes** is where those
   belong instead. See [FREEBSD-STATUS.md](FREEBSD-STATUS.md).
 * **No `pkg-plist`.** The plugins build system generates it from `src`.
 
 Everything the plugin needs lives in this folder. The one exception is a bug
 the testing found and that had to be fixed where it was: pig panicked on a nil
 logger when `[log] file` was set without the optional `rotate_size`. Committed
-upstream as `63eac13`, two files in `pkg/log` and `pkg/controller` plus tests —
-see [FREEBSD-STATUS.md](FREEBSD-STATUS.md).
+upstream as `63eac13`, two files in `pkg/log` and `pkg/controller` plus tests, and
+it is in `v0.2.3` — so the download, and a package built with `--pig-binary` from
+it, already carry the fix. See [FREEBSD-STATUS.md](FREEBSD-STATUS.md).
 
 ## Checking it without OPNsense
 
@@ -110,6 +153,7 @@ Neither checker needs an OPNsense box, a network or a FreeBSD host:
 ```sh
 sh tests/run_tests.sh                                    # generator, byte-exact
 PIG=/path/to/pig sh tests/run_tests.sh                   # + pig parses the result
+PIG_FREEBSD=/path/to/pig-freebsd-amd64 sh tests/run_tests.sh  # + a real binary packed in
 python3 -I tests/lint_plugin.py                          # make-lint rules, offline
 OPNSENSE_CORE=/path/to/core python3 -I tests/lint_plugin.py   # also resolve view partials
 ```

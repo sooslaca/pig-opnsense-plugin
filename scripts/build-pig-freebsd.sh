@@ -56,4 +56,7 @@ else
     printf '     FREEBSD-STATUS.md has the fix for each outcome.\n'
 fi
 
-printf '\nCopy it to the box as /usr/local/bin/pig, or run scripts/install-on-box.sh.\n'
+printf '\nThree ways to use it:\n'
+printf '  - copy it to the box as /usr/local/bin/pig, or run scripts/install-on-box.sh\n'
+printf '  - pack it into the package: scripts/build-package-linux.py --pig-binary %s\n' "$OUT"
+printf '    (that makes a FreeBSD/amd64-only package, so build one per architecture)\n'

@@ -26,16 +26,26 @@ workflow is what injects the tag with `-X main.Version`.
 also cross-builds for `386`, `arm`, `arm64` and `riscv64`. There is no cgo in
 the tree, so cross-compiling needs no toolchain beyond Go.
 
-It is in a release: `v0.2.2` carries `pig-freebsd-amd64.zip`, tagged at
-`8e608c6` - the commit this page describes. Unpacked here the archive holds one
-file, an ELF 64-bit LSB executable for FreeBSD, statically linked and stripped.
-The tag is stamped into it (`-X main.Version=${{ github.ref_name }}` in the
-workflow, and the string `v0.2.2` is in the binary), so `pig -version` will
-answer `v0.2.2` - not something run here, since this machine is Linux and the
-binary is not. The plugin needs no build step for the binary either way;
-INSTALL.md step 2 is the download. One caveat with it: the two changes below are
-in this tree and not in that asset, so a downloaded `v0.2.2` still describes
-routes as installed and still asks the tun to come up broadcast.
+It is in a release: `v0.2.3`, tagged at `af346b132`, published 2026-11-30,
+carries `pig-freebsd-amd64.zip` - 6,266,463 bytes, sha256
+`709aa7147f00b525b576e26e4fc30231f95fc83e71f7c4c0c53260a0414afd10`, which is what
+the release publishes and what the download hashed to here. Unpacked it holds one
+file of 15,847,594 bytes, and `file(1)` calls it `ELF 64-bit LSB executable,
+x86-64, version 1 (FreeBSD), statically linked, ... for FreeBSD 12.3,
+FreeBSD-style, stripped`. The tag is stamped into it
+(`-X main.Version=${{ github.ref_name }}` in the workflow, and the string
+`v0.2.3` is in the binary), so `pig -version` answers `v0.2.3` - not something run
+here, since this machine is Linux and the binary is not. The plugin needs no build
+step for the binary either way; INSTALL.md step 2 is the download.
+
+Two things to know about that asset. Neither of the two changes below is in it: it
+describes routes as installed and asks the tun to come up broadcast, exactly as
+`v0.2.2` did, which is checkable without a FreeBSD box
+because a stripped Go binary keeps its string literals - `strings` finds no
+`not implemented for this platform` in it. And `af346b132` is not in this clone at
+all: this checkout sits at `8e608c6`, so the release line has moved ahead of the
+commit everything above was measured on. Fetch before comparing a local build
+against a release build.
 
 What the release does not have is a check on every push. `release-tag.yml` is the
 only workflow in the repository and it fires on a tag, so nothing builds
@@ -54,16 +64,19 @@ section at the end.
 The adapter reads and writes 4-byte address-family-prefixed frames, which is
 what `TUNSIFHEAD` mode requires, and `Write()` accepts IPv4 and IPv6 only.
 
-## Two changes in this tree, in neither release yet
+## Two changes upstream, in no release yet
 
 Found by reading, not by hitting them, and neither needs a FreeBSD host to write.
-Both are applied here and **uncommitted**, so they reach a release only when the
-next tag is cut - `v0.2.2` does not have either:
+Both were submitted upstream, and **neither is in this checkout**: both files are
+clean here, `applyRoute` still returns `nil` (`pkg/route/route_others.go:40-42`)
+and the `TUNSIFMODE` call still asks for broadcast (`config_freebsd.go:167`). So a
+`make pig-freebsd` run on this tree reproduces the release behaviour, gaps
+included - building does not get either change for you:
 
-| Change | Why |
+| Change | Where it stands |
 | --- | --- |
-| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | so the log reports the route as *not* added instead of leaving it looking added. Gap 1 shows what that changes and what it does not |
-| `pkg/adapter/config_freebsd.go:173`: `IFF_NOARP` added to the `TUNSIFMODE` request | Gap 2 |
+| `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | open as [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Gap 1 shows what that changes and what it does not |
+| `pkg/adapter/config_freebsd.go:167`: `IFF_NOARP` added to the `TUNSIFMODE` request | submitted in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - so nothing open carries it: #25 touches `route_others.go` only. Gap 2 |
 
 The routing-socket port that `b844dfb`'s own message promises ("currently lacking
 support for OS routing which will come in as another PR soon") is the real fix for
@@ -119,17 +132,18 @@ port the routing-socket manager - the darwin backend is the base, and
 FreeBSD. Until then, OPNsense can do it instead: **System → Routes** entries
 survive reboots and config sync, and `netstat -rn` shows them.
 
-## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (fixed here, verify on the box)
+## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (a closed PR fixes it, verify on the box)
 
-`pkg/adapter/config_freebsd.go:173` sets the interface mode explicitly:
+`pkg/adapter/config_freebsd.go:167` sets the interface mode explicitly, in the
+release and in this checkout alike:
 
 ```go
-if err = unix.IoctlSetPointerInt(fd, TUNSIFMODE, unix.IFF_BROADCAST|unix.IFF_MULTICAST|unix.IFF_NOARP); err != nil {
+if err = unix.IoctlSetPointerInt(fd, TUNSIFMODE, unix.IFF_BROADCAST|unix.IFF_MULTICAST); err != nil {
 ```
 
-`IFF_NOARP` is the part added in this tree, and it is defined for FreeBSD in x/sys
-v0.48.0. What follows is why the call needed it as `v0.2.2` stands. On Linux the
-same adapter
+`IFF_NOARP` is what PR #23 added to that list, and it is defined for FreeBSD in
+x/sys v0.48.0. What follows is why the call needed it as `v0.2.3` stands. On Linux
+the same adapter
 sets only `IFF_TUN|IFF_NO_PI` (`pkg/adapter/config_linux.go:70`) and leaves the
 rest to the driver, which is why any Linux tun device reports
 `POINTOPOINT,NOARP`: nothing ever has to be resolved. There is no ARP code in
@@ -141,7 +155,7 @@ address family (`adapter_freebsd.go:99-106`).
 `SIOCAIFADDR` is also called with `Dest` equal to `Addr`
 (`config_freebsd.go:315-317`), so there is no point-to-point destination either.
 
-That adds up to: with the `v0.2.2` binary on a FreeBSD hub the kernel will want to
+That adds up to: with the `v0.2.3` binary on a FreeBSD hub the kernel will want to
 resolve `10.66.0.x` on the tun, nothing will answer, and in-subnet traffic will
 stall even though the connected route is there. **That is inference from the
 source, not a measured failure**, and `IFF_NOARP` only *asks* the kernel to stop
@@ -187,7 +201,8 @@ that error and `Controller.WithConfig` - a builder step, so it has no error to
 return - discarded it, leaving `c.logger` nil for the first `Infof` to
 dereference.
 
-Fixed upstream in `63eac13` ("guard nil logger; defaultRotateSize"): an absent
+Fixed upstream in `63eac13` ("guard nil logger; defaultRotateSize"), which
+`v0.2.3` contains: an absent
 value now takes the documented 5 MB default, and `WithConfig` falls back to a
 stderr logger and says why, so an unusable `log.file` or a malformed
 `rotate_size` degrades logging instead of killing the tunnel. `pkg/log/rotate_test.go`

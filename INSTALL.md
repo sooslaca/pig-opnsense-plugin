@@ -1,12 +1,13 @@
 # Installing os-pig on a production OPNsense box
 
 **Read [FREEBSD-STATUS.md](FREEBSD-STATUS.md) first.** The binary is a download
-now - release `v0.2.2` carries `pig-freebsd-amd64.zip` - but pig's FreeBSD build
+now - release `v0.2.3` carries `pig-freebsd-amd64.zip` - but pig's FreeBSD build
 has no routing backend, so if your tunnels carry networks beyond their own
 tunnel address, step 8 is where you will want to be looking.
 
-You need two artifacts on the box: the package and the binary. Nothing below
-touches a package repository, a CDN or an API.
+You need the package on the box, and the binary too unless the package was built
+with `--pig-binary`, which carries it (step 3). Nothing below touches a package
+repository, a CDN or an API.
 
 **On the prompt.** OPNsense gives root `/bin/csh`, not `sh` - `echo $0` confirms
 it. Everything below is written for `sh`, and the two differences that bite are
@@ -22,30 +23,37 @@ they run under `sh` whatever your prompt is.
 and templates), `/usr/local/etc/rc.d/os-pig`, `/usr/local/etc/inc/plugins.inc.d/pig.inc`
 and `/usr/local/opnsense/scripts/OPNsense/Pig/generate_config.py`.
 
-It does **not** install a pig binary — that is not a FreeBSD port, and a
-dependency on one would need a repository. See step 2.
+It installs a pig binary only if the package was built with `--pig-binary`
+(step 3), and then as `/usr/local/bin/pig`, mode `0755`. The plain package does
+not — that is not a FreeBSD port, and a dependency on one would need a
+repository. See step 2.
 
 ## 2. Get the binary onto the box
 
-Target path: `/usr/local/bin/pig`, mode `0755`. The release carries it, so this
-is a download and no toolchain is involved:
+Skip this step when the package carries the binary, because the package puts it
+there and step 4 has nothing else to place. Otherwise the target is
+`/usr/local/bin/pig`, mode `0755`. The release carries it, so this is a download
+and no toolchain is involved:
 
 ```sh
-curl -LO https://github.com/riraccuia/pig/releases/download/v0.2.2/pig-freebsd-amd64.zip
+curl -LO https://github.com/riraccuia/pig/releases/download/v0.2.3/pig-freebsd-amd64.zip
+sha256 pig-freebsd-amd64.zip          # FreeBSD's own tool; the digest is published with the asset
 unzip pig-freebsd-amd64.zip           # one file: pig-freebsd-amd64
 install -m 0755 -o root -g wheel pig-freebsd-amd64 /usr/local/bin/pig
-pig -version                          # v0.2.2
+pig -version                          # v0.2.3
 ```
 
-Checked here: the zip holds a single file, and it is an ELF for FreeBSD,
-statically linked - nothing on the box has to match libc or a kernel version.
-The release stamps its own version into the binary, so `pig -version` is also
-how you tell a release binary from one you built yourself.
+Checked here: the zip holds a single file - 15,847,594 bytes, an ELF for FreeBSD,
+statically linked and stripped - so nothing on the box has to match libc or a
+kernel version. The release stamps its own version into the binary, so
+`pig -version` is also how you tell a release binary from one you built yourself.
 
-Build it instead when there is no uplink to fetch from, or when you need the two
-FreeBSD fixes this tree carries and `v0.2.2` does not - the route stub reporting
-its own failure, and `IFF_NOARP` on the tun (see
-[FREEBSD-STATUS.md](FREEBSD-STATUS.md)). The tree is pure Go, so any machine with
+Build it when there is no uplink to fetch from, or when you want a binary you can
+point at a branch. One thing not to expect from it: a build of *this* checkout
+behaves like the release, because the two FreeBSD fixes discussed in
+[FREEBSD-STATUS.md](FREEBSD-STATUS.md) - the route stub reporting its own failure,
+and `IFF_NOARP` on the tun - are upstream in pull requests, not in this tree and
+not in any release. The tree is pure Go, so any machine with
 a Go toolchain cross-compiles it and no FreeBSD host is involved:
 
 ```sh
@@ -58,8 +66,11 @@ target stamps no version - the build-it-yourself answer, not a fault.
 not do at runtime.
 
 `scripts/install-on-box.sh` installs both artifacts and refuses a binary that
-is not a FreeBSD ELF. Transfer by scp or USB stick; both are offline.
-`pkg add` on a FreeBSD box of the same release is the only `pkg` you need.
+is not a FreeBSD ELF. It reads the package first, so a package that carries the
+binary needs no second argument — passing one anyway replaces what the package
+installed, which is how you ship a newer build inside an older package. Transfer
+by scp or USB stick; both are offline. `pkg add` on a FreeBSD box of the same
+release is the only `pkg` you need.
 
 ## 3. Build the package
 
@@ -81,7 +92,18 @@ nothing else - no FreeBSD, no plugins checkout, no network:
 ```sh
 scripts/build-package-linux.py                      # -> dist/os-pig-1.0.pkg
 scripts/build-package-linux.py --compare freebsd.pkg  # agree with a pkg create build?
+scripts/build-package-linux.py --pig-binary bin/pig-freebsd-amd64  # -> dist/os-pig-1.0-with-binary-amd64.pkg
 ```
+
+That last one is about 6 MB and is the whole install in one file, so there is no
+step 2 for it: one stick, no uplink, nothing else to lose. It reads the binary's ELF header and refuses
+anything that is not a FreeBSD/amd64 executable — a Linux build of pig, an
+aarch64 one, a truncated download — so the check you would otherwise do by hand
+with `file(1)` happens before the package exists. The cost is that the package
+now belongs to amd64: the manifest still wildcard-grades its ABI (pinning it
+would refuse other FreeBSD releases as well as other architectures), so the rc
+script reads the same header bytes at start and declines to launch a binary that
+cannot exec. `README.md` has the table of what differs between the two builds.
 
 It writes the container itself: the manifest, the per-file BLAKE2b digests pkg 2.x
 records, the staged payload, the install scripts, assembled by the same rules
@@ -117,6 +139,15 @@ is a commit that bumps that file followed by one button press. The run gates on
 `tests/run_tests.sh`, then diffs its own build against the package the previous
 release shipped, which is the check that nothing about the container moved.
 
+It publishes two assets, the plain one and the one with the binary inside, and
+the binary is *downloaded* from the pig release named by the `pig_version` input
+rather than built on the runner: the runner's Go would have to match pig's
+`go.mod`, and a package holding whatever this runner's toolchain produced is not
+the file somebody placing `/usr/local/bin/pig` by hand would put there. Pass
+`embed: false` for the plain one alone. Each asset is then diffed against the
+previous release's asset of the same kind - an embedded build against a plain
+golden would excuse the binary and everything that follows from it.
+
 Two things that build does which are worth knowing, both measured on a stock
 FreeBSD 15.1 guest. It passes `PLUGIN_DEVEL=`: the plugins repository's
 development branch carries an `Mk/devel.mk` that turns the development variant
@@ -139,7 +170,8 @@ linter checks it along with the rest of the `Mk/lint.mk` rules.
 
 What the manifest says about compatibility is not what the build machine's OS
 suggests. A plugin carries no compiled code, so `plugins.mk` wildcard-stamps it,
-and this is the check that matters:
+and this is the check that matters (a package built with `--pig-binary` is the
+one exception, and the rc script is what guards it — see step 3):
 
 ```sh
 tar -xOf os-pig-1.0.pkg +COMPACT_MANIFEST
@@ -172,6 +204,13 @@ undo - `pkg delete` will not know what to remove.
 sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig-freebsd-amd64
 ```
 
+With a package that carries the binary there is nothing to pass, and the script
+says so instead of placing a second copy over the package's own:
+
+```sh
+sh install-on-box.sh /tmp/os-pig-1.0-with-binary-amd64.pkg
+```
+
 or by hand:
 
 ```sh
@@ -180,7 +219,9 @@ install -m 0755 -o root -g wheel /tmp/pig-freebsd-amd64 /usr/local/bin/pig
 ```
 
 `--no-repo-update` matters: without an uplink, `pkg` would otherwise stall on a
-repository fetch first.
+repository fetch first. The hand route needs the second line only for a plain
+package; check either way with `pig -version`, which is also what the script
+does before it declares the install good.
 
 ### What the plugins page will say about it
 
@@ -346,8 +387,9 @@ On FreeBSD expect the connected route **and nothing else**: the routing backend
 is not ported, so a network in the GUI's *Tunnel routes* that sits outside that
 tunnel's own address needs a **System → Routes** entry (see
 [FREEBSD-STATUS.md](FREEBSD-STATUS.md)). `netstat -rn` is where you check it: a
-binary built from this tree logs `Failed to add tunnel route for <net>: route
-management not implemented for this platform`, while the `v0.2.2` download says
+binary built from [PR #25](https://github.com/riraccuia/pig/pull/25) logs `Failed
+to add tunnel route for <net>: route management not implemented for this
+platform`, while the `v0.2.3` download says
 `Routing <net> to <gw> via tun0` and never contradicts itself. If the connected
 route is there but ping still fails, check the interface flags and ARP with
 `ifconfig tun0` and `arp -n` — the same page explains why, and the fix for each

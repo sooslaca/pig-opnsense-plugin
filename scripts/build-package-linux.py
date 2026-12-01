@@ -10,6 +10,10 @@ contributes is a JSON manifest and a zstd tar. Both are reproducible here, and
 this script does it - then you can diff its output against a FreeBSD build with
 --compare and see that the two agree.
 
+--pig-binary is the one option that breaks that reasoning, because a package
+holding a Go binary is not code-free any more. What is still reproducible is
+the container around it.
+
 That makes the check the interesting part, not the build. Run --compare against
 a package a real pkg create wrote; the golden artifact is what keeps this
 script honest as upstream drifts.
@@ -18,6 +22,13 @@ Usage:
     scripts/build-package-linux.py                     # -> dist/os-pig-1.0.pkg
     scripts/build-package-linux.py --compare gold.pkg  # and diff it
     scripts/build-package-linux.py --devel             # upstream's -devel name
+    scripts/build-package-linux.py --pig-binary pig    # carries /usr/local/bin/pig
+
+The last one is the difference between a package that needs the pig binary
+placed beside it and one that is the whole install on a box with no uplink:
+see README.md and INSTALL.md. It makes the package architecture-specific, which
+is a claim this script checks (read_pig_binary) because the manifest's wildcard
+ABI would otherwise let pkg install an amd64 binary on a box that cannot run it.
 
 The plugin's Makefile is read for its PLUGIN_* variables; the defaults applied
 here are the ones Mk/plugins.mk and Mk/defaults.mk apply, restated as Python.
@@ -34,6 +45,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -76,6 +88,31 @@ EXPECTED_DIFFS = {
     "annotations.product_abi", "annotations.product_arch",
     "annotations.product_tier", "mtime", "tar.uid", "tar.gid",
 }
+
+# Where the binary goes when one is embedded, and what pkg-descr says about it
+# when one is not. Swapping the paragraph rather than editing pkg-descr keeps
+# the upstream-shaped build reading like the upstream-shaped build; the swap
+# fails loudly if the wording there ever moves, because a manifest that
+# describes the wrong package is worse than a build error.
+BINARY_PATH = LOCALBASE + "/bin/pig"
+BINARY_ABSENT = """The pig binary itself is not part of this package and is not fetched at
+install time; see the plugin README for how to place it."""
+BINARY_PRESENT = """This package also carries the pig binary, built for FreeBSD/amd64, and
+installs it as /usr/local/bin/pig. Nothing else has to be downloaded and no
+package repository is needed on the box: one file is the whole install."""
+
+# The ELF header fields that say what machine a binary belongs to. A package
+# that carries one is a claim about the machine it runs on, and this plugin
+# deliberately wildcard-grades its ABI (net/pig/Makefile), so pkg(8) cannot
+# check that claim for us. Read from the header rather than from file(1), so
+# the check works wherever this script does.
+ELF_MAGIC = b"\x7fELF"
+ELFCLASS64 = 2
+ELFDATA2LSB = 1
+ELFOSABI_SYSV = 0       # what a Linux toolchain leaves it at
+ELFOSABI_FREEBSD = 9
+ET_EXEC, ET_DYN = 2, 3
+EM_X86_64 = 0x3E
 
 
 def pkgsum(data):
@@ -160,6 +197,69 @@ def plugin_metadata(plugin, devel):
         "tier": "4" if devel else mk.get("PLUGIN_TIER", "3"),
         "plugin_name": name,
     }
+
+
+def read_pig_binary(path):
+    """The bytes of a pig binary, once it is known to run on FreeBSD/amd64.
+    Read once and returned whole, because the payload holds these same bytes.
+
+    Worth more than it looks: the package wildcard-grades its own ABI so that
+    it installs on any release, which also means nothing in pkg(8) will object
+    to an aarch64 or a Linux binary sitting inside it. Those install cleanly and
+    fail at exec, on a box that may have no way to look up why."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(64)
+            data = head + handle.read()
+    except OSError as exc:
+        fail("cannot read the pig binary %s: %s" % (path, exc))
+    if not data:
+        fail("%s is empty" % path)
+    if len(head) < 64 or head[:4] != ELF_MAGIC:
+        fail("%s is not an ELF binary.\n"
+             "  It has to be a FreeBSD/amd64 build of pig: `make pig-freebsd`\n"
+             "  in the pig repository, or that release's pig-freebsd-amd64.zip.\n"
+             "  scripts/build-pig-freebsd.sh does the cross-build from any\n"
+             "  machine with Go." % path)
+    e_class, e_data, osabi = head[4], head[5], head[7]
+    e_type, e_machine = struct.unpack_from("<HH", head, 16)
+    if e_class != ELFCLASS64 or e_data != ELFDATA2LSB:
+        fail("%s is not a little-endian 64-bit ELF (EI_CLASS %d, EI_DATA %d).\n"
+             "  This plugin's binary is built GOARCH=amd64."
+             % (path, e_class, e_data))
+    if e_machine != EM_X86_64:
+        fail("%s is built for machine 0x%x, not x86-64 (0x%x).\n"
+             "  A package carrying a binary belongs to one architecture, so build\n"
+             "  one package per architecture rather than embedding this one."
+             % (path, e_machine, EM_X86_64))
+    if osabi != ELFOSABI_FREEBSD:
+        # Worth the strictness. A Linux toolchain leaves this byte at 0, and so
+        # does a FreeBSD binary linked without the OS tag, so 0 on its own says
+        # nothing - but the failure it hides is the expensive one, a Linux
+        # binary that installs cleanly and then will not exec. Every toolchain
+        # that targets FreeBSD sets 9, the base linker and Go both.
+        hint = ("\n  A Linux toolchain leaves this byte at 0, so this reads like a\n"
+                "  Linux build of pig: it installs happily and fails at exec.\n"
+                "  Cross-build it with GOOS=freebsd GOARCH=amd64\n"
+                "  (scripts/build-pig-freebsd.sh)."
+                if osabi == ELFOSABI_SYSV else
+                "\n  Only a FreeBSD binary (OS/ABI %d) belongs in this package."
+                % ELFOSABI_FREEBSD)
+        fail("%s is an ELF for OS/ABI %d, not FreeBSD (%d).%s"
+             % (path, osabi, ELFOSABI_FREEBSD, hint))
+    if e_type not in (ET_EXEC, ET_DYN):
+        fail("%s has ELF type %d, which is not an executable." % (path, e_type))
+    return data
+
+
+def desc_with_binary(desc):
+    """pkg-descr's paragraph about the missing binary, replaced by the one
+    describing the embedded one."""
+    if BINARY_ABSENT not in desc:
+        fail("pkg-descr no longer holds the paragraph this script swaps when\n"
+             "  --pig-binary is used. Either restore it or update BINARY_ABSENT\n"
+             "  in scripts/build-package-linux.py to match the new wording.")
+    return desc.replace(BINARY_ABSENT, BINARY_PRESENT)
 
 
 def stage(plugin, mtime=None):
@@ -382,6 +482,15 @@ def do_package(plugin, opts):
         meta["tier"] = opts.tier
     payload = stage(plugin, opts.mtime)
 
+    # Added before the tree hash so the binary is part of what product_tree
+    # describes: an embedded package's identity covers the binary inside it.
+    if opts.pig_binary:
+        meta["desc"] = desc_with_binary(meta["desc"])
+        binary = read_pig_binary(opts.pig_binary)
+        payload.append((BINARY_PATH, 0o755,
+                        opts.mtime if opts.mtime is not None
+                        else int(os.stat(opts.pig_binary).st_mtime), binary))
+
     product_hash, product_tree = opts.product_hash, opts.product_tree
     if opts.plugins_checkout:
         product_hash, product_tree = git_product_fields(opts.plugins_checkout)
@@ -454,18 +563,40 @@ def read_pkg(path):
     return out
 
 
-def compare(built_pkg, golden_path):
+def compare(built_pkg, golden_path, embedded=False, binary_size=0):
     """Diff a build against a package a real pkg create wrote. Differences in
     EXPECTED_DIFFS are reported but do not fail the run. Both arguments go
-    through read_pkg, so this also proves this script's own output parses."""
+    through read_pkg, so this also proves this script's own output parses.
+
+    embedded=True says this build carries a pig binary and the golden one was
+    built without. That is not a licence to wave fields through: the binary, the
+    description that describes it and the flatsize it adds are each checked
+    against what embedding is supposed to produce, so an embedded build still
+    has to agree with the golden package everywhere else."""
     built, golden = read_pkg(built_pkg), read_pkg(golden_path)
     bman, gman = built["+MANIFEST"], golden["+MANIFEST"]
     problems, noted = [], []
 
+    # What embedding should make these two fields say. The golden package is
+    # usually the previous release, which may well have been built with a binary
+    # of its own, so both directions are worked out from what it holds rather
+    # than assumed: desc is expected to be swapped only when it still says the
+    # binary is missing, and the size is expected to grow only when it has no
+    # /usr/local/bin/pig to grow from.
+    expected = {}
+    if embedded:
+        gold_desc = gman.get("desc", "")
+        expected["desc"] = (desc_with_binary(gold_desc) if BINARY_ABSENT in gold_desc
+                            else gold_desc)
+        expected["flatsize"] = (gman.get("flatsize") or 0) + (
+            0 if BINARY_PATH in gman.get("files", {}) else binary_size)
+
     def diff(label, mine, theirs):
         if mine == theirs:
             return
-        if label in EXPECTED_DIFFS:
+        if label in expected and mine == expected[label]:
+            noted.append("%-28s as an embedded build should" % label)
+        elif label in EXPECTED_DIFFS:
             noted.append("%-28s %r != %r" % (label, mine, theirs))
         else:
             problems.append("%-28s %r != %r" % (label, mine, theirs))
@@ -477,6 +608,9 @@ def compare(built_pkg, golden_path):
     # or the difference is real and not the one we came here to excuse.
     generated = [p for p in gfiles if p.startswith(LOCALBASE + "/opnsense/version/")]
     for path in sorted(set(bfiles) - set(gfiles)):
+        if embedded and path == BINARY_PATH:
+            noted.append("embedded %s, which the golden package does not carry" % path)
+            continue
         problems.append("extra file                 %s" % path)
     for path in sorted(set(gfiles) - set(bfiles)):
         problems.append("missing file               %s" % path)
@@ -486,8 +620,16 @@ def compare(built_pkg, golden_path):
         if path in generated:
             gold = golden["data"][path]
             for key in ("product_hash", "product_tree"):
-                gold = gold.replace(gman["annotations"][key].encode(),
-                                    bman["annotations"][key].encode())
+                # Matched on the key as well as the value, and that is not only
+                # tidier: product_hash is the first nine characters of
+                # product_tree, so replacing the bare value rewrites the prefix
+                # inside the tree too and the two never line up again. Outside a
+                # plugins checkout both come from the same hash, so the two
+                # builds agree and nothing notices - the trap only opens when
+                # one side's payload moves, which is what --pig-binary does.
+                gold = gold.replace(
+                    ('"%s": "%s"' % (key, gman["annotations"][key])).encode(),
+                    ('"%s": "%s"' % (key, bman["annotations"][key])).encode())
             if gold == built["data"][path]:
                 noted.append("generated %s: only product_hash/product_tree differ"
                              % path)
@@ -543,6 +685,12 @@ def main():
                         help="keep upstream's -devel package name")
     parser.add_argument("--abi", default="FreeBSD:*:*")
     parser.add_argument("--arch", default="freebsd:*:*")
+    parser.add_argument("--pig-binary", default=None, metavar="PATH",
+                        help="also ship this FreeBSD/amd64 pig binary as "
+                             "/usr/local/bin/pig, for a package that installs on "
+                             "an offline box with nothing else to download. "
+                             "Without it the package is the plugin only, and the "
+                             "binary is placed separately (INSTALL.md)")
     parser.add_argument("--mtime", type=int, default=None,
                         help="pin every payload mtime for a reproducible build")
     parser.add_argument("--level", type=int, default=3, help="zstd level")
@@ -576,8 +724,16 @@ def main():
 
     manifest, blob = do_package(plugin, opts)
 
-    out = opts.out or os.path.join(root, "dist",
-                                   "%s-%s.pkg" % (manifest["name"], manifest["version"]))
+    if opts.out:
+        out = opts.out
+    else:
+        # A distinct default, so an embedded build cannot quietly overwrite the
+        # slim one sitting in dist/. The manifest inside is what pkg installs
+        # from; the name is only for whoever is choosing a file to copy.
+        tail = "-with-binary-amd64" if opts.pig_binary else ""
+        out = os.path.join(root, "dist",
+                           "%s-%s%s.pkg" % (manifest["name"], manifest["version"],
+                                            tail))
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "wb") as handle:
         handle.write(blob)
@@ -589,10 +745,27 @@ def main():
           % (manifest["abi"], manifest["arch"], manifest["flatsize"]))
     print("  %s" % manifest["maintainer"])
 
+    if opts.pig_binary:
+        print("  embeds %s as %s (%d bytes)"
+              % (opts.pig_binary, BINARY_PATH,
+                 os.path.getsize(opts.pig_binary)))
+        if "*" in manifest["abi"] or "*" in manifest["arch"]:
+            print()
+            print("note: abi and arch are still wildcards (%s / %s), which is honest\n"
+                  "      only while a package carries no compiled code. A box of\n"
+                  "      another architecture installs this and finds out at start,\n"
+                  "      when /usr/local/etc/rc.d/os-pig rejects the binary. Pass\n"
+                  "      --arch the way `pkg config abi` prints on the box you\n"
+                  "      target and pkg refuses it at install instead, but it then\n"
+                  "      refuses other FreeBSD releases on that architecture too."
+                  % (manifest["abi"], manifest["arch"]))
+
     if opts.compare:
         print()
         print("comparing against %s:" % opts.compare)
-        return compare(out, opts.compare)
+        return compare(out, opts.compare, embedded=bool(opts.pig_binary),
+                       binary_size=(os.path.getsize(opts.pig_binary)
+                                    if opts.pig_binary else 0))
     return 0
 
 

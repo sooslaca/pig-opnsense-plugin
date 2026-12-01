@@ -47,8 +47,71 @@ command_args="-config ${ospig_config}"
 # time pig rotated it.
 logfile=/var/log/pig.out
 
+ospig_check_binary()
+{
+	# A package that carries the binary cannot promise the binary matches
+	# this box. os-pig wildcard-grades its own ABI so it installs on any
+	# release (net/pig/Makefile), which also means pkg(8) waves through a
+	# package built for another architecture or even another OS. Exec'ing
+	# one of those leaves an "Exec format error" in ${logfile} after a pid
+	# file was already written, and the service looks merely dead. So look
+	# at the header first: the same three bytes scripts/build-package-linux.py
+	# checks before it will pack a binary in.
+	#
+	# Only a positive mismatch stops the start. A binary that cannot be read,
+	# or a machine this table does not know, is not evidence of anything.
+	[ -f ${command} ] || return 0
+
+	# \x7fELF. Checked first so that a shell script or a stray text file left
+	# at this path says what it is rather than a nonsense OS/ABI number.
+	magic=$(od -An -tx1 -N4 ${command} 2>/dev/null | tr -d ' \n')
+	[ -n "${magic}" ] || return 0
+	if [ "${magic}" != "7f454c46" ]; then
+		echo "${name}: ${command} is not an ELF binary (starts with ${magic})."
+		echo "${name}: it has to be a FreeBSD/amd64 build of pig; the plugin" \
+			"README shows where one comes from."
+		return 1
+	fi
+
+	osabi=$(od -An -tu1 -j7 -N1 ${command} 2>/dev/null | tr -d ' \n')
+	[ -n "${osabi}" ] || return 0
+	if [ ${osabi} -ne 9 ]; then
+		echo "${name}: ${command} is not a FreeBSD binary (ELF OS/ABI ${osabi}," \
+			"expected 9). It installs happily and then cannot exec."
+		echo "${name}: replace it with a FreeBSD/amd64 build - the os-pig package" \
+			"that carries one, or \"make pig-freebsd\" (see the plugin README)."
+		return 1
+	fi
+
+	want=$(case $(uname -p) in
+		amd64) echo 62 ;;
+		i386) echo 3 ;;
+		arm64|aarch64) echo 183 ;;
+		riscv64) echo 243 ;;
+		*) echo "" ;;
+	esac)
+	[ -n "${want}" ] || return 0
+
+	# e_machine, two bytes little-endian at offset 18.
+	set -- $(od -An -tu1 -j18 -N2 ${command} 2>/dev/null | tr -d '\n')
+	[ $# -eq 2 ] || return 0
+	if [ $(($1 + $2 * 256)) -ne ${want} ]; then
+		echo "${name}: ${command} is built for another architecture" \
+			"(ELF machine $(($1 + $2 * 256)), this kernel wants ${want})."
+		echo "${name}: install the os-pig package built for $(uname -p)," \
+			"or place the binary yourself."
+		return 1
+	fi
+
+	return 0
+}
+
 ospig_precmd()
 {
+	if ! ospig_check_binary; then
+		return 1
+	fi
+
 	# The tunnel adapter needs the tun driver. -n is quiet about an already
 	# loaded or built-in module; a real failure shows up in the start below.
 	kldload -n if_tun || true
