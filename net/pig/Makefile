@@ -28,7 +28,7 @@ PLUGIN_NAME=		pig
 # to a name boxes were already told about, and they would never be offered the
 # replacement. Rebuild the same pig release as _2, not as _1 again.
 PLUGIN_VERSION=		0.2.4
-PLUGIN_REVISION=	2
+PLUGIN_REVISION=	3
 PLUGIN_COMMENT=		Packet Insertion Gear tunnel frontend
 # GitHub's privacy address for the sooslaca account, so the package metadata
 # names the maintainer without publishing a personal mailbox. Swap it for a
