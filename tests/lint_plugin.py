@@ -514,6 +514,24 @@ def check_package():
             warn(rel(makefile), "MAINTAINER is still a placeholder address")
         if 'include "../../Mk/plugins.mk"' not in text:
             fail(rel(makefile), "does not include ../../Mk/plugins.mk")
+        # The version is not a free string: PLUGIN_VERSION is the pig release the
+        # package carries and PLUGIN_REVISION this plugin's build number inside it
+        # (both explained at the top of that Makefile). release-pkg.yml reads the
+        # tag out of the version to fetch that binary, so a version that is not a
+        # pig release names nothing to download, and a sub-number written with a
+        # dash instead of pkg's underscore breaks the cut that recovers the plugin
+        # name from the file name. Checked here rather than only in CI because the
+        # FreeBSD path (scripts/build-package.sh) never runs the Python packager.
+        version = re.search(r"^PLUGIN_VERSION\s*=\s*(\S+)", text, re.M)
+        if version and not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", version.group(1)):
+            fail(rel(makefile),
+                 "PLUGIN_VERSION %r is not a pig release spelled x.y.z, which is what"
+                 " the package version claims to carry" % version.group(1))
+        revision = re.search(r"^PLUGIN_REVISION\s*=\s*(\S+)", text, re.M)
+        if revision and not re.match(r"^[0-9]+$", revision.group(1)):
+            fail(rel(makefile),
+                 "PLUGIN_REVISION %r is not a number; it is the build number within"
+                 " PLUGIN_VERSION and pkg compares it numerically" % revision.group(1))
 
     if not os.path.isfile(os.path.join(PLUGIN, "pkg-descr")):
         fail(rel(PLUGIN), "missing pkg-descr")

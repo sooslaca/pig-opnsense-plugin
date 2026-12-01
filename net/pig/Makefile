@@ -11,15 +11,22 @@ PLUGIN_NAME=		pig
 #     0.2.4_2 < 0.2.4_3 < 0.2.5_1. Nothing publishes the bare 0.2.4, since the
 #     revision starts at 1, so the one ambiguous comparison (no revision versus
 #     revision 1) never comes up.
-#   - scripts/install-on-box.sh and .github/workflows/release-pkg.yml recover the
-#     plugin name by cutting the last dash-separated field off the file name, which
-#     a dashed version would break: os-pig-0.2.4-1.pkg would register as
-#     os-pig-0.2.4. A semver reader would also take 0.2.4-1 as a pre-release, i.e.
-#     older than 0.2.4, which is the opposite of what the number means here.
+#   - a semver reader would take 0.2.4-1 as a pre-release of 0.2.4, meaning older
+#     than it, which is the opposite of what the number says here. The places that
+#     cut the plugin name back out of the file name (scripts/install-on-box.sh and
+#     the register call in the workflow) anchor on the first dash followed by a
+#     digit, so they survive either spelling; pkg and the ports conventions that
+#     write the name do not.
 #
-# release-pkg.yml fetches the binary this version claims rather than whatever a
-# form field says, so a PLUGIN_VERSION naming a pig release that was never
-# published fails the run instead of shipping a package that misreports itself.
+# tests/lint_plugin.py holds both fields to this: a plain x.y.z and a plain number.
+#
+# A version is issued once. release-pkg.yml takes the binary to embed from the tag
+# this version names rather than from a form field, so a PLUGIN_VERSION naming a pig
+# release that was never published fails the run rather than shipping a package that
+# misreports itself, and it refuses to publish over a GitHub release that already
+# exists: a second build behind one published version is a different binary answering
+# to a name boxes were already told about, and they would never be offered the
+# replacement. Rebuild the same pig release as _2, not as _1 again.
 PLUGIN_VERSION=		0.2.4
 PLUGIN_REVISION=	1
 PLUGIN_COMMENT=		Packet Insertion Gear tunnel frontend

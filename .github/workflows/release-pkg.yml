@@ -16,6 +16,11 @@
 # release the package claims to carry or fails on a tag that does not exist. A
 # package can then be identified from its version alone, which is the point.
 #
+# And a version is therefore released once. The run stops before building if the
+# GitHub release it is about to publish already exists, because publishing again
+# under the same name would swap the binary behind a name somebody already
+# installed - see the step that refuses, which says what to do instead.
+#
 # Why an Ubuntu runner may build a FreeBSD package: a plugin carries no compiled
 # code, so the framework wildcards the ABI (the manifest says `FreeBSD:*:*`), and
 # this plugin declares no PLUGIN_DEPENDS, so nothing resolves against a package
@@ -40,6 +45,11 @@ on:
         type: string
       prerelease:
         description: Mark the release as a pre-release
+        required: false
+        type: boolean
+        default: false
+      overwrite:
+        description: Publish over an existing release of the same version (it would otherwise fail)
         required: false
         type: boolean
         default: false
@@ -76,6 +86,87 @@ jobs:
               command -v zstd
           fi
 
+      # Everything the rest of the run needs to know about this release, read out
+      # of net/pig/Makefile by the packager itself rather than re-derived here.
+      # Before the gates and before the build on purpose: whether this version has
+      # been released already is the cheapest thing to find out, and the answer
+      # decides whether anything below is worth running.
+      - name: Resolve the version
+        id: version
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          BASE=$(python3 -I scripts/build-package-linux.py --print-pkgname)
+          # register.php wants the package name, not the file name. The version
+          # begins at the first dash followed by a digit, so cutting there gives
+          # os-pig (and os-pig-devel for the devel variant) whichever separator the
+          # version uses. scripts/install-on-box.sh does the same cut.
+          NAME=${BASE%%-[0-9]*}
+          case $NAME in os-*) ;; *) NAME=$BASE ;; esac
+          # The pig release this version claims: what is left between the name and
+          # the `_revision`. Stripping the resolved name rather than the first dash
+          # matters, because the name has a dash in it.
+          PIG=${BASE#"$NAME"-}; PIG=${PIG%%_*}
+          case $PIG in
+            ""|*[!0-9.]*)
+              echo "$BASE does not name a pig release: strip the name and the" \
+                   "_revision and what is left has to be a version, so" \
+                   "PLUGIN_VERSION in net/pig/Makefile must be x.y.z"; exit 1 ;;
+          esac
+          {
+            echo "name=$BASE"
+            echo "plugin=$NAME"
+            echo "pig=v$PIG"
+            echo "tag=${TAG_INPUT:-$BASE}"
+          } >> "$GITHUB_OUTPUT"
+          printf 'version %s: registers as %s, embeds pig %s, publishes as %s\n' \
+              "$BASE" "$NAME" "v$PIG" "${TAG_INPUT:-$BASE}"
+
+      # A published version is a claim about one binary, so it can only be issued
+      # once. Releasing the same version twice would leave two files answering to
+      # one identity, and the worse half is what a box sees: it installed 0.2.4_1
+      # already, and pkg will never offer it the rebuilt 0.2.4_1, because pkg is
+      # right that nothing newer exists. So the rebuild silently diverges from
+      # every machine that took the first one. The fix is normally the stamp, not
+      # the flag: bump PLUGIN_REVISION (or PLUGIN_VERSION and back to 1, for a new
+      # pig release). overwrite is for the case where the release exists but its
+      # assets do not - a run that created the release and then lost the upload.
+      - name: Refuse to reuse a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            printf 'no release tagged %s yet\n' "$TAG"
+            exit 0
+          fi
+          if [ "$OVERWRITE" = "true" ]; then
+            echo "::warning::release $TAG exists; overwrite was asked for, so its assets are replaced"
+            printf 'release %s exists and overwrite was asked for; its assets will be replaced\n' "$TAG"
+            exit 0
+          fi
+          {
+            echo "Release \`$TAG\` already exists, so this run stopped instead of replacing it."
+            echo
+            echo "The package version is a claim about which pig binary the package carries, and it"
+            echo "is only good for one build. Publishing again under $TAG would put a different file"
+            echo "behind a name boxes have already been told about - and they would never be offered"
+            echo "the new one, because as far as pkg is concerned $TAG is installed and nothing newer"
+            echo "exists. Every one of them would keep running the first binary while its version said"
+            echo "it had the second."
+            echo
+            echo "To release this build, stamp it instead: bump \`PLUGIN_REVISION\` in"
+            echo "\`net/pig/Makefile\`, or \`PLUGIN_VERSION\` and \`PLUGIN_REVISION = 1\` together if"
+            echo "the pig release changed. Commit that, then run this again."
+            echo
+            echo "If you do want this version published over the existing one - a release whose"
+            echo "assets never finished uploading, say - re-run with **overwrite** checked."
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'FAIL: release %s already exists.\n' "$TAG"
+          printf '  bump PLUGIN_REVISION in net/pig/Makefile, or re-run with overwrite: true.\n' >&2
+          exit 1
+
       # Generator, byte-exact expected output, the offline make-lint rules, and a
       # package build with its payload count checked. PIG= would add "a real pig
       # binary parses the result"; that binary lives in the pig repository, not
@@ -85,36 +176,23 @@ jobs:
 
       - name: Build
         id: build
+        env:
+          WANTED: ${{ steps.version.outputs.name }}
         run: |
           python3 -I scripts/build-package-linux.py
           set -- dist/*.pkg
           [ "$#" -eq 1 ] && [ -f "$1" ] \
             || { echo "expected exactly one package in dist/, found $#"; exit 1; }
           echo "pkg=$1" >> "$GITHUB_OUTPUT"
+          # The version step resolved what the Makefile says; this confirms the file
+          # on disk is that package and not something older left in dist/ - which
+          # would otherwise publish a stale build under a name that promises a newer
+          # one, and would then be compared against the previous release and look
+          # like no change at all.
           BASE=$(basename "$1" .pkg)
-          echo "name=$BASE" >> "$GITHUB_OUTPUT"
-          # register.php wants the package name, not the file name. The version
-          # begins at the first dash followed by a digit, so cutting there gives
-          # os-pig (and os-pig-devel for the devel variant) whichever separator the
-          # version uses. Cut it off this file only - the embedded one has two more
-          # fields after the version, and the name it ships under does not describe
-          # a package. scripts/install-on-box.sh does the same cut.
-          NAME=${BASE%%-[0-9]*}
-          echo "plugin=$NAME" >> "$GITHUB_OUTPUT"
-          # The pig release this package's version claims: everything between the
-          # name and the `_revision`. Stripping the resolved name rather than the
-          # first dash matters, because the name has a dash in it. The fetch step
-          # downloads from this tag, so the embedded binary is whatever the
-          # published version says it is - there is no second place to keep a
-          # release in step.
-          PIG=${BASE#"$NAME"-}; PIG=${PIG%%_*}
-          case $PIG in
-            ""|*[!0-9.]*)
-              echo "version $BASE names no pig release: strip the name and the" \
-                   "_revision and what is left must be a version, so PLUGIN_VERSION" \
-                   "has to be x.y.z"; exit 1 ;;
-          esac
-          echo "pig=v$PIG" >> "$GITHUB_OUTPUT"
+          [ "$BASE" = "$WANTED" ] \
+            || { echo "dist/ holds $BASE but the Makefile stamps $WANTED"; exit 1; }
+          echo "pkg=$1" >> "$GITHUB_OUTPUT"
 
       # The embedded package carries the binary the pig *release* published, not
       # a build this job makes. Two reasons: the runner's Go would have to match
@@ -133,7 +211,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PIG_REPO: riraccuia/pig
-          PIG_VERSION: ${{ steps.build.outputs.pig }}
+          PIG_VERSION: ${{ steps.version.outputs.pig }}
         run: |
           mkdir -p /tmp/pig
           gh release download "$PIG_VERSION" -R "$PIG_REPO" \
@@ -196,15 +274,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PKG: ${{ steps.build.outputs.pkg }}
-          NAME: ${{ steps.build.outputs.name }}
-          PLUGIN: ${{ steps.build.outputs.plugin }}
-          TAG_INPUT: ${{ inputs.tag }}
+          NAME: ${{ steps.version.outputs.name }}
+          PLUGIN: ${{ steps.version.outputs.plugin }}
+          # The same tag the "refuse to reuse" step checked, so what gets published
+          # is what was looked for: a tag resolved twice could drift apart and the
+          # run would then clobber a release it never checked.
+          TAG: ${{ steps.version.outputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
           EMBEDDED: ${{ steps.build-embedded.outputs.pkg }}
           # Derived, not typed: the same value the fetched binary came from.
-          PIG_VERSION: ${{ steps.build.outputs.pig }}
+          PIG_VERSION: ${{ steps.version.outputs.pig }}
         run: |
-          TAG=${TAG_INPUT:-$NAME}
           if [ "$PRERELEASE" = "true" ]; then EXTRA=--prerelease; else EXTRA=; fi
           # Empty when the run had embed: false, which is how the notes say "the
           # binary is not here" rather than promising a file that was never built.
@@ -246,6 +326,10 @@ jobs:
 
           ASSETS="$PKG"
           [ -n "$EMB_NAME" ] && ASSETS="$PKG $EMBEDDED"
+          # The branch that replaces an existing release, which the step above only
+          # lets this far on an explicit overwrite. Re-checked rather than assumed,
+          # because a release created between the two `gh` calls is exactly the
+          # double-release the gate exists to catch, and --clobber would bury it.
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file /tmp/notes.md $EXTRA
             gh release upload "$TAG" $ASSETS --clobber

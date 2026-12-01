@@ -159,13 +159,27 @@ release resets it to `1`. The version alone then answers "which binary is in thi
 which a build date, a file size or a commit hash only answers if you kept the log.
 The workflow fetches the binary from the tag that version names rather than from a
 form field, so it is a claim CI checks and not one somebody keeps in sync: a
-`PLUGIN_VERSION` naming a pig release that was never published fails the run. `_N`
-is `pkg`'s own revision field, compared numerically, so `0.2.4_2 < 0.2.4_3 <
-0.2.5_1`; a `-` there would not only read as a semver pre-release but also break
-the two places that cut the plugin name out of the file name by dropping the last
-dash-field (`scripts/install-on-box.sh`, and the register call in the workflow).
+`PLUGIN_VERSION` naming a pig release that was never published fails the run, and
+`tests/lint_plugin.py` refuses a version that is not a plain `x.y.z` or a revision
+that is not a plain number, so both mistakes die at the gates rather than at the
+download. `_N` is `pkg`'s own revision field, compared numerically, so
+`0.2.4_2 < 0.2.4_3 < 0.2.5_1`; a `-` there would read as a semver pre-release
+instead, which sorts the other way. The two places that cut the plugin name back
+out of the file name (`scripts/install-on-box.sh` and the register call in the
+workflow) anchor on the first dash followed by a digit, so they survive either
+spelling - but `pkg` and the ports conventions would not.
 The release tag defaults to the package name, so under this scheme every release
 gets a tag to itself instead of two builds competing for `os-pig-1.0`.
+
+**And a version is released once.** The run stops before building if the GitHub
+release it would publish already exists, rather than uploading over it: publishing
+`os-pig-0.2.4_1` twice puts two different binaries behind one name, and the boxes
+that took the first are never offered the second, because `pkg` is right that
+nothing newer exists - they would keep running the old binary while their version
+number promised the new one. So the answer to "I want to ship this build" is a
+`PLUGIN_REVISION` bump, which is the case the scheme exists for. The `overwrite`
+input is the opt-out, for the one situation where reusing the version is honest: a
+release whose assets never finished uploading.
 
 It publishes two assets, the plain one and the one with the binary inside, and
 the binary is *downloaded* from the pig release the package's own version names -
