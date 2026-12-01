@@ -102,7 +102,7 @@ three for you.
 | --- | --- |
 | `pkg/route`: a routing-socket backend for FreeBSD | `2878b19`, released in `f76a38e`. `pkg/route/route_bsd.go` holds the socket (`AF_ROUTE`, `SOCK_RAW`), the `RTM_ADD`/`RTM_DELETE` message builder and the watch, with `route_bsd_darwin.go` and `route_bsd_freebsd.go` for what differs; `route_others.go` keeps the stub for the rest. This is the fix the `b844dfb` message promised ("currently lacking support for OS routing which will come in as another PR soon"). Gap 1 is closed by it, and the plugin's FreeBSD route warning went away with the news |
 | `pkg/route/route_others.go`: `applyRoute` and `deleteRoute` return `errRoutesUnsupported` instead of `nil` | [PR #25](https://github.com/riraccuia/pig/pull/25), one file, +4-2, so the log reports the route as *not* added instead of leaving it looking added. Merged as `fe08054`, an ancestor of the `v0.2.4` tag rather than part of the squash, and in the release it only ever speaks for the platforms the new backend does not cover. Gap 1 shows what that changes and what it does not |
-| `pkg/adapter/config_freebsd.go`: `IFF_NOARP` added to the `TUNSIFMODE` request | still nowhere. It came in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), which was closed **unmerged** and whose branch is gone - its file list is empty now - and `v0.2.4` does not carry it either: `git grep IFF_NOARP v0.2.4` is empty, so the request the shipped binary makes still asks for broadcast. Gap 2, and now the only one of these still open |
+| `pkg/adapter/config_freebsd.go`: `IFF_NOARP` added to the `TUNSIFMODE` request | **rejected, not pending.** It came in [PR #23](https://github.com/riraccuia/pig/pull/23) ("freebsd route err; noarp"), whose branch is gone and whose file list is now empty, and it was closed unmerged because the maintainer's own test failed: "pig consistently got stuck (e.g. deadlocked) at the adapter creation phase. Removing the `unix.IFF_NOARP` flag got it working again." The kernel agrees that request cannot work - `TUNSIFMODE` takes exactly `IFF_POINTOPOINT` or `IFF_BROADCAST` and answers `EINVAL` to anything else, Gap 2. `git grep IFF_NOARP v0.2.4` is empty and no release will grow it quietly |
 
 The release also renames the tun to a name from the configuration (`6ee4049` on the
 branch, TOML key `adapter_name`), which is what the plugin's Interface name field is
@@ -173,7 +173,7 @@ field that appears to do nothing on a box is that check away from an explanation
 because the release binary logs `Routing <net> to <gw> via tun0` and never takes
 the claim back.
 
-## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (a closed PR fixes it, verify on the box)
+## Gap 2 - the tun came up broadcast with nothing behind it to answer ARP (the one-line fix was tried on a box and broke the tunnel)
 
 `pkg/adapter/config_freebsd.go:167` sets the interface mode explicitly, in the
 release and in this checkout alike:
@@ -183,7 +183,7 @@ if err = unix.IoctlSetPointerInt(fd, TUNSIFMODE, unix.IFF_BROADCAST|unix.IFF_MUL
 ```
 
 `IFF_NOARP` is what PR #23 added to that list, and it is defined for FreeBSD in
-x/sys v0.48.0. What follows is why the call needed it as `v0.2.3` stands. On Linux
+x/sys v0.48.0. What follows is why the call wanted it. On Linux
 the same adapter
 sets only `IFF_TUN|IFF_NO_PI` (`pkg/adapter/config_linux.go:70`) and leaves the
 rest to the driver, which is why any Linux tun device reports
@@ -191,30 +191,68 @@ rest to the driver, which is why any Linux tun device reports
 pig at all - the only case-insensitive match in the whole tree is the word
 "Ramp" in a test name, `grep -ril arp pkg` - and this adapter could not carry an
 ARP frame even if it had one: `Write()` maps only first nibbles 4 and 6 to an
-address family (`adapter_freebsd.go:99-106`).
+address family (`adapter_freebsd.go:99-106`). The pull request put it the same way:
+"a tun in IP mode carries no link-layer frames, so a broadcast interface without it
+leaves the kernel resolving neighbours that can never reply, and in-subnet traffic
+stalls with the connected route present."
+
+**It was tried on a box, and it broke the tunnel.** The maintainer tested it and
+closed the pull request unmerged: "I tried these changes and pig consistently got
+stuck (e.g. deadlocked) at the adapter creation phase. Removing the
+`unix.IFF_NOARP` flag got it working again." The kernel says why. `TUNSIFMODE` does
+not add flags to an interface; it *selects a mode*, and it validates the request
+before accepting it (`sys/net/if_tuntap.c` - the case is byte-identical on
+`stable/13`, `stable/14` and `main`, so it holds for every branch an OPNsense box
+runs):
+
+```c
+        switch (*(int *)data & ~IFF_MULTICAST) {
+        case IFF_POINTOPOINT:
+        case IFF_BROADCAST:
+                ...
+        default:
+                return (EINVAL);
+        }
+```
+
+Mask off `IFF_MULTICAST` and what is left has to be *exactly* one of
+`IFF_POINTOPOINT` or `IFF_BROADCAST`. `IFF_BROADCAST|IFF_MULTICAST|IFF_NOARP` masks
+down to `IFF_BROADCAST|IFF_NOARP`, matches neither case, and the ioctl returns
+`EINVAL` - the extra flag is not quietly filtered out, the call asking for it fails,
+which is a plausible shape for a setup that never finishes. The same case answers
+`EBUSY` once the interface is `IFF_UP`, so any future fix has to keep this call where
+pig keeps it, ahead of the address assignment that brings the tun up (`TUNSIFMODE` at
+`config_freebsd.go:167`, `SIOCAIFADDR` at 315).
+
+Two things follow. The flag is not a patch waiting on a reviewer - it is a rejected
+approach, and no release will grow it on its own. And the stall below is *not* proven
+to occur, because `0.2.4` sends the one request of this shape the kernel accepts:
+`BROADCAST|MULTICAST`.
 
 `SIOCAIFADDR` is also called with `Dest` equal to `Addr`
 (`config_freebsd.go:315-317`), so there is no point-to-point destination either.
 
-That adds up to: with the `v0.2.3` binary on a FreeBSD hub the kernel will want to
+That adds up to: with this binary on a FreeBSD hub the kernel will want to
 resolve `10.66.0.x` on the tun, nothing will answer, and in-subnet traffic will
 stall even though the connected route is there. **That is inference from the
-source, not a measured failure**, and `IFF_NOARP` only *asks* the kernel to stop
-resolving - whether `if_tun` honours every flag in a `TUNSIFMODE` request is
-something only a box can settle - so this is still the first thing to look at:
+source, not a measured failure** - and it is inference about a flag that was never
+sent, so the question on a box is whether the stall happens at all, not whether a
+request took:
 
 ```sh
-ifconfig tun0        # NOARP in the flags? or BROADCAST without it?
-arp -an              # anything INCOMPLETE for the tunnel network?
+ifconfig <the tunnel's interface>   # BROADCAST, and no NOARP: exactly what 0.2.4 asks for
+arp -an                             # anything INCOMPLETE for the tunnel network?
 ping -c 3 <peer tunnel address>
 ```
 
-`NOARP` there means the request took and nothing needs resolving. `BROADCAST`
-without it means `if_tun` filtered the flag and the stall is still real, which is
-worth reporting upstream; until it is fixed, a /32 tunnel address per end plus
-**System → Routes** entries keep the traffic off the resolution path entirely. A
-hub serving many peers from one subnet wants `IFF_POINTOPOINT` per peer or an ARP
-responder inside pig either way, and that is a larger change than a flag.
+An `INCOMPLETE` entry with the connected route present is the stall. Report it
+upstream as a design question rather than a flag: a hub serving many peers from one
+subnet wants `IFF_POINTOPOINT` per peer or an ARP responder inside pig, and either is
+a larger change than adding a constant. Setting `IFF_NOARP` afterwards, on the same
+control socket the renaming already opens (`SIOCSIFFLAGS`, while the interface is
+still down), is the one route the `TUNSIFMODE` gate above does not block - the
+generic setter in `sys/net/if.c` takes the flags as it is given them - but that is a
+thing to try on a box, not a fix to document as one.
 
 `arp -s` is not the escape hatch: a static entry needs a link-layer address for
 the peer, and a `tun` in IP mode has none to give it. The shape that does work

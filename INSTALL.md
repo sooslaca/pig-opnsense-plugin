@@ -575,8 +575,9 @@ success. `pig -version` settles that, and for a box you cannot update the
 workaround is **System → Routes**, which core installs itself and which survives
 reboots and config sync (see [FREEBSD-STATUS.md](FREEBSD-STATUS.md)). If the
 connected route is there but ping still fails, check the interface flags and ARP
-with `ifconfig <the tunnel's interface>` and `arp -n` — the same page explains
-why, and the fix for each case.
+with `ifconfig <the tunnel's interface>` and `arp -n` — the same page explains what
+each result means, and the one workaround that keeps traffic off neighbour
+resolution entirely: a /32 tunnel address per end plus **System → Routes** entries.
 
 ## 9. Logs — do not add newsyslog
 
