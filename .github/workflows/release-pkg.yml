@@ -8,6 +8,14 @@
 # packager and printed by its --print-pkgname. So the Makefile stays the one
 # place a release is stamped: bump it in a commit, then run this.
 #
+# That version also names the pig binary the embedded package carries:
+# PLUGIN_VERSION is the pig release, PLUGIN_REVISION this plugin's build number
+# inside it, so os-pig-0.2.4_1.pkg holds the binary from pig v0.2.4 and the next
+# rebuild of it is _2. Nothing overrides that: the fetch step takes its tag from
+# the version rather than from a form field, so a run either downloads exactly the
+# release the package claims to carry or fails on a tag that does not exist. A
+# package can then be identified from its version alone, which is the point.
+#
 # Why an Ubuntu runner may build a FreeBSD package: a plugin carries no compiled
 # code, so the framework wildcards the ABI (the manifest says `FreeBSD:*:*`), and
 # this plugin declares no PLUGIN_DEPENDS, so nothing resolves against a package
@@ -35,11 +43,6 @@ on:
         required: false
         type: boolean
         default: false
-      pig_version:
-        description: "pig release the embedded package carries (default: v0.2.3)"
-        required: false
-        type: string
-        default: v0.2.3
       embed:
         description: Also build the package that carries the pig binary
         required: false
@@ -90,12 +93,28 @@ jobs:
           echo "pkg=$1" >> "$GITHUB_OUTPUT"
           BASE=$(basename "$1" .pkg)
           echo "name=$BASE" >> "$GITHUB_OUTPUT"
-          # register.php wants the package name, not the file name: the version
-          # is always the last dash-separated field of os-pig-1.0, so cutting it
-          # off gives os-pig (and os-pig-devel for the devel variant). Cut it off
-          # this file only - the embedded one has two more fields after the
-          # version, and the name it ships under does not describe a package.
-          echo "plugin=${BASE%-*}" >> "$GITHUB_OUTPUT"
+          # register.php wants the package name, not the file name. The version
+          # begins at the first dash followed by a digit, so cutting there gives
+          # os-pig (and os-pig-devel for the devel variant) whichever separator the
+          # version uses. Cut it off this file only - the embedded one has two more
+          # fields after the version, and the name it ships under does not describe
+          # a package. scripts/install-on-box.sh does the same cut.
+          NAME=${BASE%%-[0-9]*}
+          echo "plugin=$NAME" >> "$GITHUB_OUTPUT"
+          # The pig release this package's version claims: everything between the
+          # name and the `_revision`. Stripping the resolved name rather than the
+          # first dash matters, because the name has a dash in it. The fetch step
+          # downloads from this tag, so the embedded binary is whatever the
+          # published version says it is - there is no second place to keep a
+          # release in step.
+          PIG=${BASE#"$NAME"-}; PIG=${PIG%%_*}
+          case $PIG in
+            ""|*[!0-9.]*)
+              echo "version $BASE names no pig release: strip the name and the" \
+                   "_revision and what is left must be a version, so PLUGIN_VERSION" \
+                   "has to be x.y.z"; exit 1 ;;
+          esac
+          echo "pig=v$PIG" >> "$GITHUB_OUTPUT"
 
       # The embedded package carries the binary the pig *release* published, not
       # a build this job makes. Two reasons: the runner's Go would have to match
@@ -103,17 +122,26 @@ jobs:
       # produced is not the same file somebody placing /usr/local/bin/pig by hand
       # would put there. Building it yourself is scripts/build-pig-freebsd.sh,
       # which works on any machine with Go and takes a pig checkout.
+      #
+      # Which release is not a choice this step makes: the tag comes from the
+      # version the package being built carries, so this is also the check that
+      # PLUGIN_VERSION in net/pig/Makefile names a pig release that exists. The
+      # version and the binary cannot come apart, because only one of them is
+      # written down.
       - name: Fetch the pig binary
         if: ${{ inputs.embed != false }}
         env:
           GH_TOKEN: ${{ github.token }}
           PIG_REPO: riraccuia/pig
-          PIG_VERSION: ${{ inputs.pig_version || 'v0.2.3' }}
+          PIG_VERSION: ${{ steps.build.outputs.pig }}
         run: |
           mkdir -p /tmp/pig
           gh release download "$PIG_VERSION" -R "$PIG_REPO" \
             --pattern 'pig-freebsd-amd64.zip' --dir /tmp/pig \
-            || { echo "pig release $PIG_REPO/$PIG_VERSION has no pig-freebsd-amd64.zip;"; exit 1; }
+            || { echo "pig release $PIG_REPO/$PIG_VERSION has no pig-freebsd-amd64.zip.";
+                 echo "  $PIG_VERSION is PLUGIN_VERSION in net/pig/Makefile: either that" \
+                      "release is not published yet, or the version needs bumping to one" \
+                      "that is (and PLUGIN_REVISION back to 1)."; exit 1; }
           python3 -m zipfile -e /tmp/pig/pig-freebsd-amd64.zip /tmp/pig
           chmod +x /tmp/pig/pig-freebsd-amd64
           ls -l /tmp/pig
@@ -173,7 +201,8 @@ jobs:
           TAG_INPUT: ${{ inputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
           EMBEDDED: ${{ steps.build-embedded.outputs.pkg }}
-          PIG_VERSION: ${{ inputs.pig_version || 'v0.2.3' }}
+          # Derived, not typed: the same value the fetched binary came from.
+          PIG_VERSION: ${{ steps.build.outputs.pig }}
         run: |
           TAG=${TAG_INPUT:-$NAME}
           if [ "$PRERELEASE" = "true" ]; then EXTRA=--prerelease; else EXTRA=; fi

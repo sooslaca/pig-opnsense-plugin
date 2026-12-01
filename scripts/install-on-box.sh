@@ -5,8 +5,8 @@
 # Copy the .pkg built by scripts/build-package.sh onto the box (scp, USB stick,
 # whatever you have), then run this script as root:
 #
-#   sh install-on-box.sh /tmp/os-pig-1.0.pkg              # if it carries pig
-#   sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig     # if it does not
+#   sh install-on-box.sh /tmp/os-pig-0.2.4_1.pkg              # if it carries pig
+#   sh install-on-box.sh /tmp/os-pig-0.2.4_1.pkg /tmp/pig     # if it does not
 #
 # A package built with --pig-binary holds /usr/local/bin/pig itself and needs no
 # second file, which is the shape to hand somebody who has one stick and no
@@ -86,8 +86,14 @@ pkg install --yes --no-repo-update "$PKG" || {
 # firmware/install.sh calls it. It only accepts a name whose files are on disk,
 # hence running it after the install rather than before.
 BASE=$(basename "$PKG" .pkg)
-PLUGIN=${BASE%-*}
-# A file named with no version (os-pig.pkg) must not lose a second field.
+# Cut the version off at the first dash that begins it, which is the first dash
+# followed by a digit: os-pig-0.2.4_1 and os-pig-devel-0.2.4_1 both give the right
+# name. Doing it by dropping the last dash-field instead would read os-pig-0.2.4
+# from a version written with a dash rather than the Makefile's underscore, and
+# register.php would accept a name that belongs to no package - silently, because
+# it is a name, not a version, that the plugins page looks for.
+PLUGIN=${BASE%%-[0-9]*}
+# A file named with no version (os-pig.pkg) must not lose a field either.
 case $PLUGIN in os-*) ;; *) PLUGIN=$BASE ;; esac
 REGISTER=/usr/local/opnsense/scripts/firmware/register.php
 if [ -f "$REGISTER" ]; then

@@ -102,9 +102,9 @@ The plugin is a plain directory, and there are three ways to turn it into a
 nothing else - no FreeBSD, no plugins checkout, no network:
 
 ```sh
-scripts/build-package-linux.py                      # -> dist/os-pig-1.0.pkg
+scripts/build-package-linux.py                      # -> dist/os-pig-0.2.4_1.pkg
 scripts/build-package-linux.py --compare freebsd.pkg  # agree with a pkg create build?
-scripts/build-package-linux.py --pig-binary bin/pig-freebsd-amd64  # -> dist/os-pig-1.0-with-binary-amd64.pkg
+scripts/build-package-linux.py --pig-binary bin/pig-freebsd-amd64  # -> dist/os-pig-0.2.4_1-with-binary-amd64.pkg
 ```
 
 That last one is about 6 MB and is the whole install in one file, so there is no
@@ -141,7 +141,7 @@ git clone https://github.com/opnsense/plugins ~/plugins    # on a networked mach
 scripts/build-package.sh ~/plugins                         # run on the FreeBSD host
 ```
 
-The output is `net/pig/work/pkg/os-pig-1.0.pkg`. Copy that to the box.
+The output is `net/pig/work/pkg/os-pig-0.2.4_1.pkg`. Copy that to the box.
 
 **By CI,** `.github/workflows/release-pkg.yml` runs the Linux packager on an
 Ubuntu runner and publishes the result as a GitHub release. It has no automatic
@@ -151,9 +151,26 @@ is a commit that bumps that file followed by one button press. The run gates on
 `tests/run_tests.sh`, then diffs its own build against the package the previous
 release shipped, which is the check that nothing about the container moved.
 
+**What the version says.** `PLUGIN_VERSION` is the pig release the embedded package
+carries, `PLUGIN_REVISION` this plugin's build number inside that release, and
+`plugins.mk` joins them the way FreeBSD ports do - so `0.2.4` and `1` build
+`os-pig-0.2.4_1.pkg`, the next rebuild of the same binary is `_2`, and a new pig
+release resets it to `1`. The version alone then answers "which binary is in this",
+which a build date, a file size or a commit hash only answers if you kept the log.
+The workflow fetches the binary from the tag that version names rather than from a
+form field, so it is a claim CI checks and not one somebody keeps in sync: a
+`PLUGIN_VERSION` naming a pig release that was never published fails the run. `_N`
+is `pkg`'s own revision field, compared numerically, so `0.2.4_2 < 0.2.4_3 <
+0.2.5_1`; a `-` there would not only read as a semver pre-release but also break
+the two places that cut the plugin name out of the file name by dropping the last
+dash-field (`scripts/install-on-box.sh`, and the register call in the workflow).
+The release tag defaults to the package name, so under this scheme every release
+gets a tag to itself instead of two builds competing for `os-pig-1.0`.
+
 It publishes two assets, the plain one and the one with the binary inside, and
-the binary is *downloaded* from the pig release named by the `pig_version` input
-rather than built on the runner: the runner's Go would have to match pig's
+the binary is *downloaded* from the pig release the package's own version names -
+there is no input to point at a different one, which is what keeps the two from
+drifting apart - rather than built on the runner: the runner's Go would have to match pig's
 `go.mod`, and a package holding whatever this runner's toolchain produced is not
 the file somebody placing `/usr/local/bin/pig` by hand would put there. Pass
 `embed: false` for the plain one alone. Each asset is then diffed against the
@@ -163,7 +180,7 @@ golden would excuse the binary and everything that follows from it.
 Two things that build does which are worth knowing, both measured on a stock
 FreeBSD 15.1 guest. It passes `PLUGIN_DEVEL=`: the plugins repository's
 development branch carries an `Mk/devel.mk` that turns the development variant
-on, so a build straight out of a checkout produces `os-pig-devel-1.0.pkg` with
+on, so a build straight out of a checkout produces `os-pig-devel-0.2.4_1.pkg` with
 `product_conflicts: os-pig` and `product_tier: 4`. Clearing that flag is what
 makes a release build, and step 4 explains why the flag rather than
 `PLUGIN_SUFFIX`. And it runs
@@ -186,7 +203,7 @@ and this is the check that matters (a package built with `--pig-binary` is the
 one exception, and the rc script is what guards it — see step 3):
 
 ```sh
-tar -xOf os-pig-1.0.pkg +COMPACT_MANIFEST
+tar -xOf os-pig-0.2.4_1.pkg +COMPACT_MANIFEST
 #  "abi":"FreeBSD:*:*", "arch":"freebsd:*:*", ...
 #  "annotations":{"product_abi":"26.7", "product_hash":"fb8518af", ...}
 ```
@@ -213,20 +230,20 @@ undo - `pkg delete` will not know what to remove.
 ## 4. Install
 
 ```sh
-sh install-on-box.sh /tmp/os-pig-1.0.pkg /tmp/pig-freebsd-amd64
+sh install-on-box.sh /tmp/os-pig-0.2.4_1.pkg /tmp/pig-freebsd-amd64
 ```
 
 With a package that carries the binary there is nothing to pass, and the script
 says so instead of placing a second copy over the package's own:
 
 ```sh
-sh install-on-box.sh /tmp/os-pig-1.0-with-binary-amd64.pkg
+sh install-on-box.sh /tmp/os-pig-0.2.4_1-with-binary-amd64.pkg
 ```
 
 or by hand:
 
 ```sh
-pkg install --yes --no-repo-update /tmp/os-pig-1.0.pkg
+pkg install --yes --no-repo-update /tmp/os-pig-0.2.4_1.pkg
 install -m 0755 -o root -g wheel /tmp/pig-freebsd-amd64 /usr/local/bin/pig
 ```
 
@@ -314,16 +331,16 @@ of its own, which needs no network:
 
 ```sh
 mkdir -p /var/db/pkg-local /usr/local/etc/pkg/repos
-cp os-pig-1.0.pkg /var/db/pkg-local/
+cp os-pig-0.2.4_1.pkg /var/db/pkg-local/
 pkg repo /var/db/pkg-local
 printf 'local: { url: "file:///var/db/pkg-local", priority: 10, enabled: true }\n' \
     > /usr/local/etc/pkg/repos/os-pig.conf
 pkg update -r local && pkg rquery -r local %n-%v
-#   os-pig-1.0
+#   os-pig-0.2.4_1
 ```
 
-Measured in the guest: afterwards `pkg rquery` answers `os-pig-1.0 repo=local`,
-which is exactly what turns the label into "(installed)". Run `pkg repo` again
+Measured in the guest: afterwards `pkg rquery` answers with the package name, its
+version and `repo=local`, which is exactly what turns the label into "(installed)". Run `pkg repo` again
 whenever a new version lands, or the repository will keep offering the older
 one - and when the version did *not* move, the next subsection is the reason
 nothing else does either. `--no-repo-update` still covers every other install on
@@ -343,17 +360,17 @@ a label. The two packages this tree builds share one identity:
 
 ```sh
 python3 -I scripts/build-package-linux.py --print-pkgname
-#   os-pig-1.0
+#   os-pig-0.2.4_1
 python3 -I scripts/build-package-linux.py --pig-binary bin/pig-freebsd-amd64 --print-pkgname
-#   os-pig-1.0
+#   os-pig-0.2.4_1
 ```
 
 The `-with-binary-amd64` in the second one's file name is appended to the output
 *path* (`scripts/build-package-linux.py:735`), and the version comes from
 `PLUGIN_VERSION`, with `_PLUGIN_REVISION` joined on when that is not 0 (same file,
-156-159). So a fresh 6 MB file that still says `os-pig-1.0` is not an upgrade to
-pkg: the index offers `os-pig-1.0`, `pkg install os-pig` answers that it is already
-installed, the page prints `1.0` again and `/usr/local/bin/pig` stays whatever was
+156-159). So a fresh 6 MB file that still says `os-pig-0.2.4_1` is not an upgrade to
+pkg: the index offers `os-pig-0.2.4_1`, `pkg install os-pig` answers that it is already
+installed, the page prints `0.2.4_1` again and `/usr/local/bin/pig` stays whatever was
 there before. In order:
 
 ```sh
@@ -385,27 +402,29 @@ The last two lines then decide what is left:
   ```sh
   pkg info | grep -i pig              # another name: os-pig-devel, say
   pkg install --yes -r local os-pig
-  pkg query "%n-%v" os-pig            # os-pig-1.0
+  pkg query "%n-%v" os-pig            # os-pig-0.2.4_1
   ```
 
   A package built with `--pig-binary` owns `/usr/local/bin/pig`, so the packaged
-  copy is what answers `pig -version` afterwards and `pkg which` names `os-pig-1.0`
+  copy is what answers `pig -version` afterwards and `pkg which` names `os-pig-0.2.4_1`
   as the owner. The running daemon still needs the restart at the end of this
   subsection.
 - **the two versions differ** - `pkg install --yes -r local os-pig`, which is
   precisely what a firmware update will now do by itself, and the reason for the
   repository.
 - **the two versions are the same** - nothing will move however often you re-index,
-  because pkg is right that `os-pig-1.0` is installed. Either give it a new
+  because pkg is right that `os-pig-0.2.4_1` is installed. Either give it a new
   identity and rebuild:
 
   ```
-  PLUGIN_VERSION = 1.1     # a new plugin
-  PLUGIN_REVISION = 1      # a rebuild of unchanged source: os-pig-1.0_1
+  PLUGIN_VERSION = 0.2.5   # a new pig release: os-pig-0.2.5_1
+  PLUGIN_REVISION = 2      # a rebuild within this one: os-pig-0.2.4_2
   ```
 
-  `_1` compares as newer than no revision, so a revision bump alone is enough, and
-  `--print-pkgname` and `release-pkg.yml` both take it from that Makefile. Or keep
+  `_2` compares as newer than `_1`, so a revision bump alone is enough to make a
+  new identity, and `--print-pkgname` and `release-pkg.yml` both take it from that
+  Makefile - which is also why the workflow's own fetch step refuses a
+  `PLUGIN_VERSION` whose pig release does not exist. Or keep
   the version and force it:
 
   ```sh
@@ -417,7 +436,7 @@ Two consequences of the same fact, neither of them pkg's fault:
 **One identity, one file, one directory.** `pkg repo` indexes every `.pkg` it
 finds, each under the name that file has on disk - it records the path as it walked
 the tree (`pkg_repo_create.c`: `pkg->repopath = xstrdup(repopath)`) - so the plain
-and the embedded 1.0 both land in the index claiming `os-pig-1.0`, in file-name
+package and the embedded one both land in the index claiming `os-pig-0.2.4_1`, in file-name
 order, and which one a client resolves is up to that order. Keep the file you mean
 to install; move the other out of the directory.
 
@@ -429,7 +448,7 @@ builds apart:
 
 ```sh
 configctl pig restart
-pkg which /usr/local/bin/pig    # "... was installed by package os-pig-1.0"
+pkg which /usr/local/bin/pig    # "... was installed by package os-pig-0.2.4_1"
 pig -version                    # the version of whatever the package carries
 ls -l /usr/local/bin/pig          # 15,909,034 B from the 0.2.4 release; absent for the plain package
 ```

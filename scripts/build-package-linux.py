@@ -19,7 +19,7 @@ a package a real pkg create wrote; the golden artifact is what keeps this
 script honest as upstream drifts.
 
 Usage:
-    scripts/build-package-linux.py                     # -> dist/os-pig-1.0.pkg
+    scripts/build-package-linux.py                     # -> dist/os-pig-0.2.4_1.pkg
     scripts/build-package-linux.py --compare gold.pkg  # and diff it
     scripts/build-package-linux.py --devel             # upstream's -devel name
     scripts/build-package-linux.py --pig-binary pig    # carries /usr/local/bin/pig

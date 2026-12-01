@@ -11,7 +11,7 @@
 # Usage:
 #   ./tests/run_tests.sh                 # XML -> TOML comparison, then lint
 #   PIG=/path/to/pig ./tests/run_tests.sh # also validate with pig -to-cfg
-#   GOLDEN=os-pig-1.0.pkg ./tests/run_tests.sh  # diff the package build against
+#   GOLDEN=os-pig-0.2.4_1.pkg ./tests/run_tests.sh  # diff the package build against
 #                                               # one a real pkg create wrote
 #   PIG_FREEBSD=/path/to/pig-freebsd-amd64 ./tests/run_tests.sh
 #                                       # also pack a real FreeBSD binary in; the
@@ -217,7 +217,7 @@ else
         [ "$N" = "$((WANT + 1))" ] || fail "the package holds $N files, expected $((WANT + 1)): src plus the generated version file"
         printf 'ok   %s payload files (%d from src/ plus the generated version file)\n' \
             "$N" "$WANT"
-        printf 'note: GOLDEN=/path/to/os-pig-1.0.pkg also diffs it against a FreeBSD build\n'
+        printf 'note: GOLDEN=/path/to/os-pig-0.2.4_1.pkg also diffs it against a FreeBSD build\n'
     fi
 
     # --pig-binary puts the binary inside the package, which makes it the whole

@@ -42,6 +42,9 @@ tar -xf "$HOME/$TARBALL" -C "$HOME"
 SKIP_LINT=${SKIP_LINT:-1} \
     sh "$HOME/opensense_plugin/scripts/build-package.sh" "$CHECKOUT"
 
+# The package name carries the version, so it is a glob here rather than a literal
+# that goes stale on the next release: build-package.sh printed the exact path, and
+# the directory is what scp needs either way.
 printf '\npull it back to the host with:\n'
-printf '  scp -P <forwarded port> root@localhost:%s %s\n' \
-    "$CHECKOUT/net/pig/work/pkg/os-pig-1.0.pkg" "$CHECKOUT/net/pig/work/pkg/"
+printf '  scp -P <forwarded port> "root@localhost:%s/*.pkg" %s\n' \
+    "$CHECKOUT/net/pig/work/pkg" "$CHECKOUT/net/pig/work/pkg/"

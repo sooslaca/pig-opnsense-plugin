@@ -9,7 +9,9 @@ There is a third way that needs neither, once you know what the container holds:
 `scripts/build-package-linux.py` writes it directly and `--compare` diffs its
 output against a build like the one below. See *What a `.pkg` actually is*.
 
-The result is a real package, not a hand-rolled tar:
+The result is a real package, not a hand-rolled tar. The file name carries the
+plugin version, so read the size here rather than the name - and see
+`net/pig/Makefile` for what the version means:
 
 ```
 $ ssh -p 2222 root@localhost 'ls -l ~/plugins/net/pig/work/pkg/'
@@ -101,7 +103,7 @@ fetch -o - http://10.0.2.2:8000/build-in-vm.sh | sh
 Then take the artifact out from the host:
 
 ```sh
-scp -P 2222 root@localhost:plugins/net/pig/work/pkg/os-pig-1.0.pkg .
+scp -P 2222 root@localhost:plugins/net/pig/work/pkg/os-pig-0.2.4_1.pkg .
 ```
 
 The base image has `make` (bmake), `pkg`, `tar`, `zstd`, `file` and `fetch`. It
@@ -114,7 +116,7 @@ Read the manifest before shipping anything - `pkg read` is gone in pkg 2.x, and
 a `.pkg` is a zstd tar, so:
 
 ```sh
-tar -xOf os-pig-1.0.pkg +COMPACT_MANIFEST
+tar -xOf os-pig-0.2.4_1.pkg +COMPACT_MANIFEST
 ```
 
 Measured on the build above:
