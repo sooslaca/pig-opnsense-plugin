@@ -94,7 +94,10 @@ binary rides along:
 | release workflow | always built | built unless `embed: false` is passed |
 
 The second is the one to hand over with one USB stick and no uplink: there is no
-second file to lose. What it costs is the obvious thing — a package holding a
+second file to lose. Note that both say `os-pig-1.0` inside — that suffix is a file
+name, not part of the package's identity — so a package repository holds one of
+them at a time, and replacing one with the other is not an upgrade as far as `pkg`
+is concerned ([INSTALL.md](INSTALL.md) step 4). What it costs is the obvious thing — a package holding a
 Go binary belongs to one architecture, and the plain package has never had to
 claim that. Three consequences, each of which fails loudly rather than quietly:
 

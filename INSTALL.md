@@ -6,8 +6,9 @@ has no routing backend, so if your tunnels carry networks beyond their own
 tunnel address, step 8 is where you will want to be looking.
 
 You need the package on the box, and the binary too unless the package was built
-with `--pig-binary`, which carries it (step 3). Nothing below touches a package
-repository, a CDN or an API.
+with `--pig-binary`, which carries it (step 3). Nothing below needs a repository on
+a network, a CDN or an API: no install wants one, and the only repository step 4
+describes is a local `file://` directory that runs without an uplink.
 
 **On the prompt.** OPNsense gives root `/bin/csh`, not `sh` - `echo $0` confirms
 it. Everything below is written for `sh`, and the two differences that bite are
@@ -313,12 +314,130 @@ pkg update -r local && pkg rquery -r local %n-%v
 Measured in the guest: afterwards `pkg rquery` answers `os-pig-1.0 repo=local`,
 which is exactly what turns the label into "(installed)". Run `pkg repo` again
 whenever a new version lands, or the repository will keep offering the older
-one. `--no-repo-update` still covers every other install on the box.
+one - and when the version did *not* move, the next subsection is the reason
+nothing else does either. `--no-repo-update` still covers every other install on
+the box.
 
 Two details of that recipe. The directory is outside `/var/cache/pkg` because
 `pkg clean` walks the cache and sweeps what it decides is unneeded. And a hand-
 installed package has `automatic=0` - the `%a` field above - which is what keeps
 it out of the reach of the `pkg autoremove` that the same firmware sync runs.
+
+### Dropping a newer file into that repository
+
+Copying a file in is not the whole refresh, and for this package it is not even
+the part that matters, because a file is not a version. What identifies a package
+to `pkg` is `name` plus `version`, both read out of the archive; the file name is
+a label. The two packages this tree builds share one identity:
+
+```sh
+python3 -I scripts/build-package-linux.py --print-pkgname
+#   os-pig-1.0
+python3 -I scripts/build-package-linux.py --pig-binary bin/pig-freebsd-amd64 --print-pkgname
+#   os-pig-1.0
+```
+
+The `-with-binary-amd64` in the second one's file name is appended to the output
+*path* (`scripts/build-package-linux.py:735`), and the version comes from
+`PLUGIN_VERSION`, with `_PLUGIN_REVISION` joined on when that is not 0 (same file,
+156-159). So a fresh 6 MB file that still says `os-pig-1.0` is not an upgrade to
+pkg: the index offers `os-pig-1.0`, `pkg install os-pig` answers that it is already
+installed, the page prints `1.0` again and `/usr/local/bin/pig` stays whatever was
+there before. In order:
+
+```sh
+ls -l /var/db/pkg-local        # one package per identity (see below), and compare
+                               # dates: data.pkg older than the .pkg is the whole answer
+pkg repo /var/db/pkg-local     # rewrite the index from the files present
+pkg update -f -r local         # discard the copy of the index pkg had cached
+pkg rquery -r local "%n-%v"    # what the repository offers
+pkg query "%n-%v" os-pig       # what the box has installed
+```
+
+That `-f` is what makes the second command worth running: without it `pkg update`
+compares against what it fetched last and may do nothing at all, and
+`--no-repo-update`, which is right for an install, skips the refresh outright.
+Measured on a box: `pkg repo` leaves `meta.conf`, `meta`, `data.pkg` and
+`packagesite.pkg` beside the packages, and `pkg update -f -r local` fetches
+`meta.conf` and `data` and reports `1 packages processed`. Those four files *are*
+the repository, which is why the `ls` above tells you so much: a `.pkg` newer than
+`data.pkg` is a file pkg has not been told about yet.
+
+The last two lines then decide what is left:
+
+- **the second line is empty** - os-pig is not installed as a package, which is the
+  commonest reason a refresh looks like it did nothing: a repository *offers* a
+  package, it never installs one. If the GUI page works anyway, the plugin got
+  there by hand and `/usr/local/bin/pig` is a hand-placed file no package owns.
+  Check nothing sits under a variant name, then install it:
+
+  ```sh
+  pkg info | grep -i pig              # another name: os-pig-devel, say
+  pkg install --yes -r local os-pig
+  pkg query "%n-%v" os-pig            # os-pig-1.0
+  ```
+
+  A package built with `--pig-binary` owns `/usr/local/bin/pig`, so the packaged
+  copy is what answers `pig -version` afterwards and `pkg which` names `os-pig-1.0`
+  as the owner. The running daemon still needs the restart at the end of this
+  subsection.
+- **the two versions differ** - `pkg install --yes -r local os-pig`, which is
+  precisely what a firmware update will now do by itself, and the reason for the
+  repository.
+- **the two versions are the same** - nothing will move however often you re-index,
+  because pkg is right that `os-pig-1.0` is installed. Either give it a new
+  identity and rebuild:
+
+  ```
+  PLUGIN_VERSION = 1.1     # a new plugin
+  PLUGIN_REVISION = 1      # a rebuild of unchanged source: os-pig-1.0_1
+  ```
+
+  `_1` compares as newer than no revision, so a revision bump alone is enough, and
+  `--print-pkgname` and `release-pkg.yml` both take it from that Makefile. Or keep
+  the version and force it:
+
+  ```sh
+  pkg install -f -r local os-pig   # -f: install it even though the version matches
+  ```
+
+Two consequences of the same fact, neither of them pkg's fault:
+
+**One identity, one file, one directory.** `pkg repo` indexes every `.pkg` it
+finds, each under the name that file has on disk - it records the path as it walked
+the tree (`pkg_repo_create.c`: `pkg->repopath = xstrdup(repopath)`) - so the plain
+and the embedded 1.0 both land in the index claiming `os-pig-1.0`, in file-name
+order, and which one a client resolves is up to that order. Keep the file you mean
+to install; move the other out of the directory.
+
+**A replaced file is not a restarted service.** Nothing in `+POST_INSTALL` restarts
+pig, whatever else it runs (step 5 lists it), so the daemon keeps using the bytes
+that were in place when it started. Restart it, and then check the file rather than
+the package, since the version number is the one thing that cannot tell these two
+builds apart:
+
+```sh
+configctl pig restart
+pkg which /usr/local/bin/pig    # "... was installed by package os-pig-1.0"
+pig -version                    # v0.2.3 from the packaged copy
+ls -l /usr/local/bin/pig          # 15,847,594 B from the release; absent for the plain package
+```
+
+A binary placed by hand in step 2 belongs to no package, which is the other answer
+`pkg which` gives - `was not found in the database` - and `pkg delete os-pig`
+leaves it where it is. If the box is meant to run the packaged copy, take the
+hand-placed one out first so there is no doubt which file answered.
+
+And if **System -> Firmware -> Plugins** still describes the old state after pkg
+has the right answer, that page can be reading core's cached update status, which
+is one file - `[flush]` in `actions_firmware.conf` is `rm -f /tmp/pkg_upgrade.json`:
+
+```sh
+configctl firmware flush
+```
+
+The "(installed)"/"(orphaned)" labels themselves come from live `pkg` queries - the
+`rquery` and `query` lines above - so those move the moment pkg does.
 
 ## 5. Reload
 
