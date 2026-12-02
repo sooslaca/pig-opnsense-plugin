@@ -2,13 +2,13 @@ PLUGIN_NAME=		pig
 # The version names the pig binary this package carries. PLUGIN_VERSION is the pig
 # release inside it, PLUGIN_REVISION is our build number within that release, and
 # plugins.mk joins them the way FreeBSD ports do, so this pair builds
-# os-pig-0.2.4_1.pkg. Bump the revision for every release; reset it to 1 when
+# os-pig-0.2.5_1.pkg. Bump the revision for every release; reset it to 1 when
 # PLUGIN_VERSION moves to a new pig release. A package's version is then enough to
 # say which binary is in it, which a build date or a file size cannot.
 #
 # Two reasons the separator is pkg's `_` and not a `-`:
 #   - pkg treats `_N` as its revision field, so it compares numerically:
-#     0.2.4_2 < 0.2.4_3 < 0.2.5_1. Nothing publishes the bare 0.2.4, since the
+#     0.2.4_2 < 0.2.4_3 < 0.2.5_1. Nothing publishes a bare version, since the
 #     revision starts at 1, so the one ambiguous comparison (no revision versus
 #     revision 1) never comes up.
 #   - a semver reader would take 0.2.4-1 as a pre-release of 0.2.4, meaning older
@@ -27,8 +27,8 @@ PLUGIN_NAME=		pig
 # exists: a second build behind one published version is a different binary answering
 # to a name boxes were already told about, and they would never be offered the
 # replacement. Rebuild the same pig release as _2, not as _1 again.
-PLUGIN_VERSION=		0.2.4
-PLUGIN_REVISION=	3
+PLUGIN_VERSION=		0.2.5
+PLUGIN_REVISION=	1
 PLUGIN_COMMENT=		Packet Insertion Gear tunnel frontend
 # GitHub's privacy address for the sooslaca account, so the package metadata
 # names the maintainer without publishing a personal mailbox. Swap it for a

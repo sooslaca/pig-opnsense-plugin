@@ -103,7 +103,7 @@ fetch -o - http://10.0.2.2:8000/build-in-vm.sh | sh
 Then take the artifact out from the host:
 
 ```sh
-scp -P 2222 root@localhost:plugins/net/pig/work/pkg/os-pig-0.2.4_1.pkg .
+scp -P 2222 root@localhost:plugins/net/pig/work/pkg/os-pig-0.2.5_1.pkg .
 ```
 
 The base image has `make` (bmake), `pkg`, `tar`, `zstd`, `file` and `fetch`. It
@@ -116,7 +116,7 @@ Read the manifest before shipping anything - `pkg read` is gone in pkg 2.x, and
 a `.pkg` is a zstd tar, so:
 
 ```sh
-tar -xOf os-pig-0.2.4_1.pkg +COMPACT_MANIFEST
+tar -xOf os-pig-0.2.5_1.pkg +COMPACT_MANIFEST
 ```
 
 Measured on the build above:

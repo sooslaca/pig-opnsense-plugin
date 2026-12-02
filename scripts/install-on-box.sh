@@ -5,8 +5,8 @@
 # Copy the .pkg built by scripts/build-package.sh onto the box (scp, USB stick,
 # whatever you have), then run this script as root:
 #
-#   sh install-on-box.sh /tmp/os-pig-0.2.4_1.pkg              # if it carries pig
-#   sh install-on-box.sh /tmp/os-pig-0.2.4_1.pkg /tmp/pig     # if it does not
+#   sh install-on-box.sh /tmp/os-pig-0.2.5_1.pkg              # if it carries pig
+#   sh install-on-box.sh /tmp/os-pig-0.2.5_1.pkg /tmp/pig     # if it does not
 #
 # A package built with --pig-binary holds /usr/local/bin/pig itself and needs no
 # second file, which is the shape to hand somebody who has one stick and no
@@ -87,7 +87,7 @@ pkg install --yes --no-repo-update "$PKG" || {
 # hence running it after the install rather than before.
 BASE=$(basename "$PKG" .pkg)
 # Cut the version off at the first dash that begins it, which is the first dash
-# followed by a digit: os-pig-0.2.4_1 and os-pig-devel-0.2.4_1 both give the right
+# followed by a digit: os-pig-0.2.5_1 and os-pig-devel-0.2.5_1 both give the right
 # name. Doing it by dropping the last dash-field instead would read os-pig-0.2.4
 # from a version written with a dash rather than the Makefile's underscore, and
 # register.php would accept a name that belongs to no package - silently, because
