@@ -86,7 +86,7 @@ binary rides along:
 | | plain | with the binary inside |
 | --- | --- | --- |
 | build | `scripts/build-package-linux.py` | the same, with `--pig-binary /path/to/pig-freebsd-amd64` |
-| file | `dist/os-pig-0.2.5_1.pkg` | `dist/os-pig-0.2.5_1-with-binary-amd64.pkg` |
+| file | `dist/os-pig-<version>.pkg` | `dist/os-pig-<version>-with-binary-amd64.pkg` |
 | size | about 19 KB | about 6 MB |
 | installs `/usr/local/bin/pig` | no | yes, mode 0755 |
 | what the box still needs | the binary, placed by hand or passed to `install-on-box.sh` | nothing |
@@ -94,7 +94,7 @@ binary rides along:
 | release workflow | always built | built unless `embed: false` is passed |
 
 The second is the one to hand over with one USB stick and no uplink: there is no
-second file to lose. Note that both say `os-pig-0.2.5_1` inside — that suffix is a file
+second file to lose. Note that both say `os-pig-<version>` inside — that suffix is a file
 name, not part of the package's identity — so a package repository holds one of
 them at a time, and replacing one with the other is not an upgrade as far as `pkg`
 is concerned ([INSTALL.md](INSTALL.md) step 4). What it costs is the obvious thing — a package holding a

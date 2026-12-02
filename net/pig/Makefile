@@ -2,7 +2,7 @@ PLUGIN_NAME=		pig
 # The version names the pig binary this package carries. PLUGIN_VERSION is the pig
 # release inside it, PLUGIN_REVISION is our build number within that release, and
 # plugins.mk joins them the way FreeBSD ports do, so this pair builds
-# os-pig-0.2.5_1.pkg. Bump the revision for every release; reset it to 1 when
+# os-pig-<version>.pkg. Bump the revision for every release; reset it to 1 when
 # PLUGIN_VERSION moves to a new pig release. A package's version is then enough to
 # say which binary is in it, which a build date or a file size cannot.
 #

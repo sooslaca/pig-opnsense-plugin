@@ -10,8 +10,8 @@
 #
 # That version also names the pig binary the embedded package carries:
 # PLUGIN_VERSION is the pig release, PLUGIN_REVISION this plugin's build number
-# inside it, so os-pig-0.2.5_1.pkg holds the binary from pig v0.2.4 and the next
-# rebuild of it is _2. Nothing overrides that: the fetch step takes its tag from
+# inside it, so os-pig-x.y.z_N.pkg holds the binary from pig vx.y.z and the next
+# rebuild of it is _N+1. Nothing overrides that: the fetch step takes its tag from
 # the version rather than from a form field, so a run either downloads exactly the
 # release the package claims to carry or fails on a tag that does not exist. A
 # package can then be identified from its version alone, which is the point.
@@ -124,9 +124,9 @@ jobs:
 
       # A published version is a claim about one binary, so it can only be issued
       # once. Releasing the same version twice would leave two files answering to
-      # one identity, and the worse half is what a box sees: it installed 0.2.5_1
-      # already, and pkg will never offer it the rebuilt 0.2.5_1, because pkg is
-      # right that nothing newer exists. So the rebuild silently diverges from
+      # one identity, and the worse half is what a box sees: it installed that
+      # version already, and pkg will never offer it the rebuilt one, because pkg
+      # is right that nothing newer exists. So the rebuild silently diverges from
       # every machine that took the first one. The fix is normally the stamp, not
       # the flag: bump PLUGIN_REVISION (or PLUGIN_VERSION and back to 1, for a new
       # pig release). overwrite is for the case where the release exists but its
