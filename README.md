@@ -7,12 +7,14 @@ page, REST endpoints, a configd action set and an rc script. It covers only
 what pig needs to be configured, and the configuration it writes runs with no
 network access at all.
 
-> **Before anything else:** the binary is a download — release `v0.2.3` carries
-> `pig-freebsd-amd64.zip`, and `make pig-freebsd` builds it from any machine with
-> Go if you would rather — though a package can carry it for you, which is what
-> `--pig-binary` is for (see [Two packages](#two-packages)). The port does not
-> install kernel routes either, so the route fields in the GUI are the thing to
-> read about first: **[FREEBSD-STATUS.md](FREEBSD-STATUS.md)**.
+> **Before anything else:** the binary is a download — every release from `v0.2.4` up
+> carries `pig-freebsd-amd64.zip`, and `make pig-freebsd` builds it from any machine
+> with Go if you would rather — though a package can carry it for you, which is what
+> `--pig-binary` is for (see [Two packages](#two-packages)). That version is a floor
+> and not a preference: an older binary installs no kernel routes on FreeBSD and drops
+> a custom interface name without a word, and complains about neither, so
+> `pig -version` is the only thing that tells them apart.
+> **[FREEBSD-STATUS.md](FREEBSD-STATUS.md)** covers what the port does and does not do.
 
 ## Start here
 
@@ -130,16 +132,17 @@ upstream.
   `socks_proxy` and `stdio`, for a host that cannot create a tun. The plugin
   leaves it at the default `tun`: routing traffic through a gateway is the
   entire point of running this on OPNsense.
-* **No kernel routes, and a warning about it.** pig's FreeBSD build has no
-  routing-socket backend, so only the connected route for each tunnel's own
-  network exists. Two things say so: the generator warns on stderr whenever a
-  tunnel asks for a route outside that network, and pig logs
-  `route management not implemented for this platform` for each route it cannot
-  add - that second one only from a build carrying
-  [PR #25](https://github.com/riraccuia/pig/pull/25), which is open and in no
-  release: the `v0.2.2` and `v0.2.3` downloads both say `Routing <net> to <gw> via
-  tun0` and never contradict themselves. **System → Routes** is where those
-  belong instead. See [FREEBSD-STATUS.md](FREEBSD-STATUS.md).
+* **No route checking of its own.** The plugin writes the *Tunnel routes* fields into
+  the TOML and leaves installing them to pig, which has been able to do it on FreeBSD
+  since `v0.2.4` — `pkg/route/route_bsd.go`, an `AF_ROUTE` routing socket. Nothing in
+  the plugin reads the kernel table back, because on a supported binary there is
+  nothing to report; on an older one there is, and it is silent. A `v0.2.3` binary
+  logs `Routing <net> to <gw> via tun0` and never takes the claim back, so the check
+  is `netstat -rn` together with `pig -version`, and on a box that cannot move, the
+  routes belong in **System → Routes**, which core installs itself and which survives
+  reboots and config sync. The FreeBSD special-casing that used to warn about every
+  route field on this platform is gone from the generator, because on 0.2.4 the
+  warning would be the wrong one. See [FREEBSD-STATUS.md](FREEBSD-STATUS.md).
 * **No `pkg-plist`.** The plugins build system generates it from `src`.
 
 Everything the plugin needs lives in this folder. The one exception is a bug

@@ -48,20 +48,21 @@ install -m 0755 -o root -g wheel pig-freebsd-amd64 /usr/local/bin/pig
 pig -version                          # prints the tag it came from
 ```
 
-Measured on `v0.2.5`, which `latest` pointed at on 2026-12-02: the zip is
-6,293,724 bytes, sha256
-`8c4b572a4bf5bb327c9282fffbba034f2028e6319ce2d17afa87f1655ecbd077`, and holds a
-single file of 15,909,034 bytes, sha256
-`84e8e395003a9ac71677de567e740d8ad39cd04ef1e5691c385e509d3b10f759` - an ELF for
+Measured on `v0.2.6`, which `latest` pointed at on 2026-12-10: the zip is
+6,310,911 bytes, sha256
+`ef9d683900197dfbf415d9645407c371e1cba1c8ad8ac8f71ac48882202f5a56`, and holds a
+single file of 15,958,186 bytes, sha256
+`ef1920c522a74fb9693ca16d32084edbdda0f14913dc3f80dd1b8a30fc619a1c` - an ELF for
 FreeBSD, statically linked and stripped, so nothing on the box has to match libc or
-a kernel version. That unpacked size is the one `v0.2.4` unpacked to as well, and the
-digest is not: two releases, one byte count. A size identifies nothing, which is why
-the check below is the version the binary prints and not `ls -l`.
+a kernel version. The two releases before it unpacked to exactly the same 15,909,034
+bytes under different digests, a coincidence `v0.2.6` broke. A size identifies
+nothing, which is why the check below is the version the binary prints and not
+`ls -l`.
 
 **No checksum file ships with the release** and its notes name no digest, so the
 only published number is the sha256 GitHub's own API reports for each asset - which
-matched the download for both releases checked here. That is the host hashing what
-was uploaded, not the project signing it, so it catches a truncated download and
+matched the download for the three releases checked here. That is the host hashing
+what was uploaded, not the project signing it, so it catches a truncated download and
 nothing subtler; write your own number down when you download. And the check that
 actually matters for this plugin is still `pig -version`, because the release stamps
 its tag into the binary: from `v0.2.4` up a binary can name an interface and install
@@ -471,7 +472,7 @@ builds apart:
 configctl pig restart
 pkg which /usr/local/bin/pig    # "... was installed by package os-pig-<version>"
 pig -version                    # the version of whatever the package carries
-ls -l /usr/local/bin/pig          # the packaged binary, 15,909,034 B; absent for the plain package
+ls -l /usr/local/bin/pig          # the packaged binary, 15,958,186 B from v0.2.6; absent for the plain package
 ```
 
 A binary placed by hand in step 2 belongs to no package, which is the other answer

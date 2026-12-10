@@ -27,7 +27,7 @@ PLUGIN_NAME=		pig
 # exists: a second build behind one published version is a different binary answering
 # to a name boxes were already told about, and they would never be offered the
 # replacement. Rebuild the same pig release as _2, not as _1 again.
-PLUGIN_VERSION=		0.2.5
+PLUGIN_VERSION=		0.2.6
 PLUGIN_REVISION=	1
 PLUGIN_COMMENT=		Packet Insertion Gear tunnel frontend
 # GitHub's privacy address for the sooslaca account, so the package metadata
